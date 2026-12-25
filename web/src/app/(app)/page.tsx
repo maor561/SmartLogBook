@@ -25,10 +25,10 @@ export default async function FlightPage({ searchParams }: PageProps<'/'>) {
 
   if (sp.tab === 'terminal') {
     if (view.kind === 'plan') {
-      return <TerminalScreen ofp={view.ofp} tag={<span className="tag plan">תוכנית מוכנה</span>} airportType={await airportType(view.ofp.origin.icao)} />;
+      return <TerminalScreen ofp={view.ofp} tag={{ icon: 'doc', tone: 'plan', text: 'תוכנית' }} airportType={await airportType(view.ofp.origin.icao)} />;
     }
     if (view.kind === 'live' && view.t.state === 'armed') {
-      return <TerminalScreen ofp={view.ofp} tag={<span className="tag go">בגייט</span>} airportType={await airportType(view.ofp.origin.icao)} />;
+      return <TerminalScreen ofp={view.ofp} tag={{ icon: 'gate2', tone: 'go', text: 'בגייט' }} airportType={await airportType(view.ofp.origin.icao)} />;
     }
   }
 

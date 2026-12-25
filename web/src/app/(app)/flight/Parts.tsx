@@ -2,108 +2,82 @@
 import Link from 'next/link';
 import type { Base, RecentFlight } from '@/lib/flight-view';
 import type { OfpSummary } from '@/lib/ofp';
-import { ddmm, hm, nf, usd } from '@/lib/format';
-
-export function Route({ ofp, actual, diverted }: { ofp: OfpSummary; actual?: { icao: string; name: string | null } | null; diverted?: boolean }) {
-  return (
-    <span className="route">
-      <bdi>{ofp.origin.icao}</bdi>
-      <span className="arr">←</span>
-      {diverted && actual ? (
-        <><bdi>{actual.icao}</bdi>{actual.name && <small>{actual.name}</small>}<s><bdi>{ofp.dest.icao}</bdi></s><span className="chip warn">הסטה</span></>
-      ) : <bdi>{ofp.dest.icao}</bdi>}
-    </span>
-  );
-}
+import { ddmm, hm, kusd, nf, usd } from '@/lib/format';
+import { Icon, type IconName } from '@/components/Icon';
+import { FpmDot, Panel, Pill, Route, toneClass } from '@/components/Visual';
 
 // Flight / terminal tabs: from a plan until PUSHBACK (ADR-053).
 export function FlightTabs({ active }: { active: 'flight' | 'terminal' }) {
   return (
     <nav className="subtabs" aria-label="תצוגה">
-      <Link href="/" aria-current={active === 'flight' ? 'page' : undefined}>טיסה</Link>
-      <Link href="/?tab=terminal" aria-current={active === 'terminal' ? 'page' : undefined}>טרמינל</Link>
+      <Link href="/" aria-current={active === 'flight' ? 'page' : undefined}><Icon name="plane" />טיסה</Link>
+      <Link href="/?tab=terminal" aria-current={active === 'terminal' ? 'page' : undefined}><Icon name="pax" />טרמינל</Link>
     </nav>
   );
 }
 
-export function Head({ ofp, tag, children, actual, diverted }: {
-  ofp: OfpSummary; tag: React.ReactNode; children?: React.ReactNode; actual?: { icao: string; name: string | null } | null; diverted?: boolean;
+export type Tag = { icon: IconName; tone: '' | 'go' | 'warn' | 'bad' | 'plan'; text: string; tip?: string };
+export function Head({ ofp, tag, children, route = false, actual = null }: {
+  ofp: OfpSummary; tag: Tag; children?: React.ReactNode; route?: boolean; actual?: { icao: string } | null;
 }) {
   return (
-    <div className="live-head">
-      {tag}
-      {ofp.callsign && <span className="callsign"><bdi>{ofp.callsign}</bdi></span>}
-      <Route ofp={ofp} actual={actual} diverted={diverted} />
-      <span className="acft"><bdi>{[ofp.aircraft.type, ofp.aircraft.reg].filter(Boolean).join(' · ')}</bdi></span>
-      {children && <span className="src">{children}</span>}
+    <div className="vx-head">
+      <Pill icon={tag.icon} tone={tag.tone} tip={tag.tip}>{tag.text}</Pill>
+      {ofp.callsign && <b className="ltr">{ofp.callsign}</b>}
+      {route && <Route big from={ofp.origin.icao} to={actual?.icao ?? ofp.dest.icao} planned={ofp.dest.icao} />}
+      <span className="muted ltr">{[ofp.aircraft.type, ofp.aircraft.reg].filter(Boolean).join(' · ')}</span>
+      {children && <span className="end">{children}</span>}
     </div>
   );
 }
 
-export function RecentTable({ rows }: { rows: RecentFlight[] }) {
-  if (!rows.length) return <div className="pb small">עוד אין טיסות בלוגבוק. הטיסה הראשונה שתיסגר תופיע כאן.</div>;
+const SOURCE: Partial<Record<string, [IconName, string]>> = { manual: ['edit', 'ידנית'], partial: ['half', 'חלקית'], historical: ['history', 'היסטורית'] };
+export function Recent({ rows }: { rows: RecentFlight[] }) {
   return (
-    <div style={{ overflowX: 'auto' }}>
-      <table className="tbl">
-        <thead><tr><th>תאריך</th><th>מסלול</th><th>מטוס</th><th className="n">בלוק</th><th className="n">FPM</th><th className="n">רווח / הפסד</th></tr></thead>
-        <tbody>
-          {rows.map((f) => (
-            <tr key={f.id}>
-              <td>{ddmm(f.date)}</td>
-              <td>
-                <bdi>{f.origin}</bdi> ← <bdi>{f.dest}</bdi>
-                {f.source === 'manual' && <span className="chip" style={{ marginInlineStart: 6 }}>ידנית</span>}
-                {f.source === 'partial' && <span className="chip warn" style={{ marginInlineStart: 6 }}>חלקית</span>}
-                {f.source === 'historical' && <span className="chip" style={{ marginInlineStart: 6 }}>היסטורית</span>}
-                {f.diverted && <span className="chip warn" style={{ marginInlineStart: 6 }}>הסטה</span>}
-              </td>
-              <td>{f.aircraft ?? '—'}</td>
-              <td className="n">{hm(f.blockMin)}</td>
-              <td className={`n${f.fpm != null && Math.abs(f.fpm) > 400 ? ' neg' : ''}`}>{f.fpm ?? '—'}</td>
-              <td className={`n ${f.profitCents >= 0 ? 'pos' : 'neg'}`}>{usd(f.profitCents)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <Panel icon="book" name="אחרונות" end={<Link className="link" href="/logbook" aria-label="כל הלוגבוק" data-tip="כל הלוגבוק"><Icon name="chev" /></Link>}>
+      {rows.length ? (
+        <div className="vx-recent">
+          {rows.map((f) => {
+            const src = SOURCE[f.source];
+            return (
+              <div key={f.id}>
+                <span className="muted">{ddmm(f.date)}</span><Route from={f.origin} to={f.dest} />
+                <span className="x"><Icon name="clock" /><bdi>{hm(f.blockMin)}</bdi></span><FpmDot fpm={f.fpm} />
+                {f.score != null && <b className={toneClass(f.score)} data-tip="ציון הטיסה">{f.score.toFixed(1)}</b>}
+                {src && <span className="wrn" data-tip={src[1]} role="img" aria-label={src[1]}><Icon name={src[0]} /></span>}
+                {f.diverted && <span className="wrn" data-tip="הסטה" role="img" aria-label="הסטה"><Icon name="divert" /></span>}
+                <b className={`m ${f.profitCents >= 0 ? 'pos' : 'neg'}`}><bdi className="ltr">{kusd(f.profitCents)}</bdi></b>
+              </div>
+            );
+          })}
+        </div>
+      ) : <div className="vx-note"><Icon name="book" /><span>הטיסה הראשונה שתיסגר תופיע כאן</span></div>}
+    </Panel>
   );
 }
 
 export function MonthAside({ base }: { base: Base }) {
   const m = base.month;
   return (
-    <section className="panel">
-      <div className="panel-head"><span className="label">{m.label}</span></div>
-      <div className="pb">
-        <div className="small">רווח נקי</div>
-        <div className={`big ${m.profitCents >= 0 ? 'pos' : 'neg'}`}><bdi className="ltr">{usd(m.profitCents)}</bdi></div>
-        <div className="kv" style={{ marginTop: 12 }}>
-          <span>טיסות</span><span className="v">{m.flights}</span>
-          <span>שעות בלוק</span><span className="v">{hm(m.blockMin)}</span>
-          <span>ממוצע לטיסה</span><span className="v"><bdi className="ltr">{m.flights ? usd(Math.round(m.profitCents / m.flights)) : '—'}</bdi></span>
-        </div>
+    <Panel icon="trend" name={m.label}>
+      <div className="vx-left">
+        <b className={m.profitCents >= 0 ? 'pos' : 'neg'} tabIndex={0} data-tip={`רווח נקי ${usd(m.profitCents, false)}${m.flights ? `\n${usd(Math.round(m.profitCents / m.flights), false)} לטיסה` : ''}`}><bdi className="ltr">{kusd(m.profitCents)}</bdi></b>
+        <span className="x" tabIndex={0} data-tip="טיסות החודש"><Icon name="plane" />{m.flights}</span><span className="x" tabIndex={0} data-tip="שעות בלוק החודש"><Icon name="clock" /><bdi>{hm(m.blockMin)}</bdi></span>
       </div>
-    </section>
+    </Panel>
   );
 }
 
-export function LogbookLink() {
-  return <Link className="link" href="/logbook">כל הלוגבוק ←</Link>;
-}
-
+const MS: Record<string, IconName> = { 'שעות בלוק': 'clock', 'טיסות': 'plane', 'נוסעים': 'pax', 'מרחק': 'dist', 'רווח מצטבר': 'coin', 'שדות שונים': 'pin', 'רצף נחיתות רכות': 'soft' };
 export function MilestoneAside({ base }: { base: Base }) {
   const m = base.nextMilestone;
   if (!m) return null;
-  const fmt = (v: number) => (m.unit === 'h' ? hm(Math.round(v * 60)) : m.unit === '$' ? `$${nf(Math.floor(v))}` : nf(Math.floor(v)));
-  const left = m.next - m.current;
+  const fmt = (v: number) => (m.unit === '$' ? kusd(v * 100) : nf(Math.floor(v)));
   return (
-    <section className="panel">
-      <div className="panel-head"><span className="label">אבן הדרך הבאה</span><Link className="link" href="/analysis?p=all">כל אבני הדרך ←</Link></div>
-      <div className="pb">
-        <div style={{ fontWeight: 600 }}><bdi className="ltr">{m.unit === '$' ? `$${nf(m.next)}` : `${nf(m.next)}${m.unit === 'NM' ? ' NM' : ''}`}</bdi> {m.name}</div>
-        <div className="ms-bar" style={{ margin: '10px 0 6px' }}><div style={{ width: `${Math.min(100, (m.current / m.next) * 100)}%` }} /></div>
-        <div className="kv"><span className="small"><bdi className="ltr">{fmt(m.current)}</bdi> מתוך <bdi className="ltr">{fmt(m.next)}</bdi></span><span className="v small">עוד <bdi className="ltr">{fmt(left)}</bdi></span></div>
+    <Panel icon="trophy" name="אבן דרך" end={<Link className="link" href="/analysis?p=all" aria-label="כל אבני הדרך" data-tip="כל אבני הדרך"><Icon name="chev" /></Link>}>
+      <div className="irow vx-ms" tabIndex={0} data-tip={`${m.name} · ${fmt(m.current)} מתוך ${fmt(m.next)}\nעוד ${fmt(m.next - m.current)}`}>
+        <Icon name={MS[m.name] ?? 'trophy'} /><span className="trk"><i style={{ width: `${Math.min(100, (m.current / m.next) * 100)}%` }} /></span><span className="n">{fmt(m.current)}/{fmt(m.next)}</span>
       </div>
-    </section>
+    </Panel>
   );
 }

@@ -3,49 +3,33 @@ import type { Base } from '@/lib/flight-view';
 import type { AircraftStatus } from '@/lib/fleet';
 import { CHECK_LABEL } from '@/lib/maintenance';
 import { PayRepairButton } from '@/components/PayRepair';
+import { Icon } from '@/components/Icon';
+import { Arc, Route, Stat, Steps } from '@/components/Visual';
 import type { OfpSummary } from '@/lib/ofp';
 import { ddmm, hm, minsBetween, nf, usd, z } from '@/lib/format';
-import { FlightTabs, Head, LogbookLink, MilestoneAside, MonthAside, RecentTable } from './Parts';
+import { FlightTabs, Head, MilestoneAside, MonthAside, Recent } from './Parts';
 
-// State 1 · no active flight (sketch s1a).
+// State 1 · no active flight (sketch s17).
 export function IdleView({ base, justClosed = false }: { base: Base; justClosed?: boolean }) {
-  const s = base.settings;
-  const last = justClosed ? base.recent[0] : null;
+  const s = base.settings, c = base.crew, last = justClosed ? base.recent[0] : null;
   return (
     <div className="main">
       <div className="stack">
         {last && (
-          <div className="banner go">
-            <span className="grow"><b>✓ הטיסה נרשמה בלוגבוק.</b> <bdi>{last.origin}</bdi> ← <bdi>{last.dest}</bdi> · {last.profitCents < 0 ? 'הפסד' : 'רווח נקי'} <bdi>{usd(last.profitCents)}</bdi></span>
-            {last.source !== 'historical' && <Link className="btn btn-sm" href={`/logbook?card=${last.id}`}>סיכום כתמונה</Link>}
+          <div className="panel vx-closed">
+            <Icon name="ok" /><Route from={last.origin} to={last.dest} /><b className={last.profitCents < 0 ? 'neg' : 'pos'}><bdi className="ltr">{usd(last.profitCents)}</bdi></b><span className="muted">נרשמה בלוגבוק</span>
+            {last.source !== 'historical' && <Link className="ico-btn end" href={`/logbook?card=${last.id}`} aria-label="סיכום כתמונה" data-tip="סיכום כתמונה"><Icon name="image" /></Link>}
           </div>
         )}
-        <section className="panel">
-          <div className="idle">
-            <div className="ring" aria-hidden>✈</div>
-            <div>
-              <h2>אין טיסה פעילה</h2>
-              <div className="muted">המערכת בודקת את SimBrief ומחכה לתוכנית חדשה. כשתיצור תוכנית, היא תופיע כאן לבד.</div>
-            </div>
-          </div>
-          <div className="facts">
-            <div>
-              <div className="label">מיקום הצוות</div>
-              <div className="v"><bdi>{base.crew.icao}</bdi>{base.crew.name && ` · ${base.crew.name}`}</div>
-              <div className="small">{base.crew.since ? `נחתו ${ddmm(base.crew.since)} · ${z(base.crew.since)}Z` : 'שדה הבית'}</div>
-            </div>
-            <div><div className="label">SimBrief</div><div className="v"><bdi>{s.simbriefId ?? '—'}</bdi></div><div className="small">אין תוכנית מהשעות האחרונות</div></div>
-            <div><div className="label">VATSIM</div><div className="v"><bdi>CID {s.vatsimCid ?? '—'}</bdi></div><div className="small">{base.trackerError ? `מעקב: ${base.trackerError}` : 'מנוע המעקב פעיל'}</div></div>
-          </div>
-          <div className="banner info">
-            <span className="grow small">תוכנית שממריאה משדה שאינו <b style={{ color: 'var(--ink)' }}><bdi>{base.crew.icao}</bdi></b> תחויב ב<b style={{ color: 'var(--ink)' }}>הקפצת צוות</b>.</span>
-          </div>
+        <section className="panel an-card">
+          <div className="vx-hero"><span><Icon name="doc" /></span><div><b>מחכה לתוכנית</b><span className="muted">מ-SimBrief, לבד</span></div></div>
+          <Steps steps={[
+            { icon: 'pin', name: <bdi>{c.icao}</bdi>, state: 'ok', tip: `הצוות ב-${c.name ?? c.icao}${c.since ? `, מאז ${ddmm(c.since)} ${z(c.since)}Z` : ''}\nתוכנית משדה אחר תחויב בהקפצת צוות` },
+            { icon: 'doc', name: 'SimBrief', state: s.simbriefId ? 'wait' : 'warn', tip: s.simbriefId ? `${s.simbriefId}\nאין תוכנית מהשעות האחרונות` : 'חסר מזהה SimBrief בהגדרות' },
+            { icon: 'signal', name: 'VATSIM', state: base.trackerError || !s.vatsimCid ? 'warn' : 'ok', tip: `CID ${s.vatsimCid ?? '—'}\n${base.trackerError ? `מעקב: ${base.trackerError}` : 'מנוע המעקב פעיל'}` },
+          ]} />
         </section>
-
-        <section className="panel">
-          <div className="panel-head"><span className="label">טיסות אחרונות</span><LogbookLink /></div>
-          <RecentTable rows={base.recent} />
-        </section>
+        <Recent rows={base.recent} />
       </div>
       <aside className="stack"><MonthAside base={base} /><MilestoneAside base={base} /></aside>
     </div>
@@ -58,72 +42,47 @@ export function PlanView({ base, ofp, expiresInMin, positioningNm, aircraft = nu
 }) {
   // A check counts as close when this flight, or the next one of the same length, will cross it.
   const plannedAirH = (minsBetween(ofp.sched.off, ofp.sched.on) ?? 0) / 60;
-  const soon = aircraft?.checks.find((c) => c.leftHours <= Math.max(5, plannedAirH * 2));
-  const left = expiresInMin;
-  const blockPlan = minsBetween(ofp.sched.out, ofp.sched.in);
-  const w = ofp.weights;
+  const soon = aircraft?.checks.find((c) => c.leftHours <= Math.max(5, plannedAirH * 2)), crosses = Boolean(soon && soon.leftHours <= plannedAirH);
+  const down = aircraft?.grounded ?? null, nearest = aircraft?.checks[0], w = ofp.weights, complete = Boolean(w.mtow_kg && ofp.aircraft.seats);
   return (
     <div className="main">
       <div className="stack">
         <section className="panel">
-          <Head ofp={ofp} tag={<span className="tag plan">תוכנית מוכנה</span>}>
-            נוצרה ב-SimBrief ב-<bdi>{z(ofp.generated_at)}Z</bdi>{left != null && <> · פגה בעוד <b>{hm(left)}</b></>}
-          </Head>
           <FlightTabs active="flight" />
-          {aircraft?.grounded ? (
-            <div className="banner bad">
-              <span className="grow"><b>המטוס <bdi>{aircraft.reg}</bdi> מושבת.</b> יש תיקון שלא שולם אחרי נחיתה קשה (<bdi>{usd(aircraft.grounded.cents, false)}</bdi>). אפשר לטוס, אבל אי אפשר לסגור את הטיסה עד שתשלם, או עד <bdi>{ddmm(aircraft.grounded.dueAt)}</bdi>.</span>
-              <PayRepairButton id={aircraft.grounded.id} cents={aircraft.grounded.cents} />
-            </div>
-          ) : soon && (
-            <div className="banner warn">
-              <span className="grow"><b>{CHECK_LABEL[soon.kind]} בעוד {soon.leftHours.toFixed(1)} שעות אוויר.</b> {soon.leftHours <= plannedAirH
-                ? <>הטיסה הזאת מתוכננת ל-{hm(Math.round(plannedAirH * 60))} באוויר, ולכן היא תחצה את הסף ותחויב ב-<bdi>{usd(soon.cents, false)}</bdi>.</>
-                : <>הטיסה שתחצה את הסף תחויב ב-<bdi>{usd(soon.cents, false)}</bdi>.</>}</span>
-            </div>
-          )}
-          <div className="idle" style={{ padding: 14 }}>
-            <div className="ring" aria-hidden>…</div>
-            <div>
-              <div style={{ fontWeight: 700, fontSize: 16 }}>ממתין לחיבור ל-VATSIM</div>
-              <div className="muted">
-                התחבר עם <bdi>CID {base.settings.vatsimCid}</bdi>{ofp.callsign && <> ואות הקריאה <bdi>{ofp.callsign}</bdi></>}. המעקב יתחיל לבד.
+          <div className="vx-body">
+            <Head ofp={ofp} tag={{ icon: 'doc', tone: 'plan', text: 'תוכנית', tip: `נוצרה ב-SimBrief ב-${z(ofp.generated_at)}Z` }}>
+              <span className="x" tabIndex={0} data-tip="הזמן שנשאר עד שהתוכנית פגה"><Icon name="hour" /><bdi>{hm(expiresInMin)}</bdi></span>
+            </Head>
+            {down && (
+              <div className="vx-repair">
+                <Icon name="hard" /><div tabIndex={0} data-tip={`תיקון שלא שולם אחרי נחיתה קשה\nאפשר לטוס, אבל הטיסה לא תיסגר עד התשלום, או עד ${ddmm(down.dueAt)}`}><b>{down.registration} מושבת</b><Route from={down.origin} to={down.dest} /></div>
+                <span className="end"><PayRepairButton id={down.id} cents={down.cents} long /></span>
               </div>
+            )}
+            <Arc from={ofp.origin.icao} to={ofp.dest.icao} done={0} label={`${nf(ofp.route_distance_nm)} NM`} sub={hm(minsBetween(ofp.sched.out, ofp.sched.in))} />
+            <Steps steps={[
+              positioningNm
+                ? { icon: 'pin', name: <>הקפצה · {nf(positioningNm)} NM</>, state: 'warn', tip: `הצוות ב-${base.crew.icao}, והתוכנית יוצאת מ-${ofp.origin.icao}\nתחויב הקפצת צוות` }
+                : { icon: 'pin', name: 'צוות', state: 'ok', tip: `הצוות ב-${ofp.origin.icao}\nאין הקפצה` },
+              down ? { icon: 'plane', name: 'מושבת', state: 'bad', tip: 'יש תיקון שלא שולם' }
+                : soon ? { icon: 'plane', name: <>{CHECK_LABEL[soon.kind]} · {crosses ? <bdi>{usd(soon.cents, false)}</bdi> : `${soon.leftHours.toFixed(1)}h`}</>, state: 'warn', tip: `${CHECK_LABEL[soon.kind]} בעוד ${soon.leftHours.toFixed(1)} שעות אוויר\n${crosses ? 'הטיסה הזאת תחצה את הסף ותחויב ב-' : 'הטיסה שתחצה את הסף תחויב ב-'}${usd(soon.cents, false)}` }
+                : { icon: 'plane', name: 'מטוס', state: 'ok', tip: `${aircraft?.reg ?? 'אין רישום ב-OFP'}${aircraft ? ' כשיר' : ''}${nearest ? `\n${CHECK_LABEL[nearest.kind]} בעוד ${Math.round(nearest.leftHours)} שעות` : ''}` },
+              { icon: 'weight', name: 'משקלים', state: complete ? 'ok' : 'warn', tip: complete ? 'משקלים ומושבים התקבלו מה-OFP' : 'חסרים משקלים או מושבים ב-OFP\nההוצאות האוטומטיות יחושבו חלקית' },
+              { icon: 'signal', name: 'VATSIM', state: 'wait', tip: `התחבר עם CID ${base.settings.vatsimCid ?? '—'}${ofp.callsign ? ` ואות הקריאה ${ofp.callsign}` : ''}\nהמעקב יתחיל לבד` },
+            ]} />
+            <div className="stats six boxed">
+              <Stat icon="pax" name="נוסעים" value={<>{nf(w.pax)} <small>/ {nf(ofp.aircraft.seats)}</small></>} />
+              <Stat icon="cargo" name="מטען" tip="מטען משלם" value={<>{nf(w.freight_kg)} <small>kg</small></>} />
+              <Stat icon="fuel" name="דלק" tip="הדלק המתוכנן ב-PUSHBACK" value={ofp.fuel?.plan_ramp_kg ? <>{(ofp.fuel.plan_ramp_kg / 1000).toFixed(1)} <small>t</small></> : '—'} />
+              <Stat icon="weight" name="MTOW" value={w.mtow_kg ? <>{(w.mtow_kg / 1000).toFixed(1)} <small>t</small></> : '—'} />
+              <Stat icon="clock" name="בלוק" tip="זמן בלוק מתוכנן" value={hm(minsBetween(ofp.sched.out, ofp.sched.in))} />
+              <Stat icon="gate2" name="PUSHBACK" tip="PUSHBACK מתוכנן" value={<>{z(ofp.sched.out)}<small>Z</small></>} />
             </div>
           </div>
-          <div className="metrics">
-            <div className="metric"><div className="label">נוסעים</div><div className="v">{nf(w.pax)} <small>/ {nf(ofp.aircraft.seats)}</small></div></div>
-            <div className="metric"><div className="label">מטען משלם</div><div className="v">{nf(w.freight_kg)} <small>ק״ג</small></div></div>
-            <div className="metric"><div className="label">MTOW</div><div className="v">{w.mtow_kg ? (w.mtow_kg / 1000).toFixed(1) : '—'} <small>ט׳</small></div></div>
-            <div className="metric"><div className="label">מרחק</div><div className="v">{nf(ofp.route_distance_nm)} <small>NM</small></div></div>
-            <div className="metric"><div className="label">בלוק מתוכנן</div><div className="v">{hm(blockPlan)}</div></div>
-            <div className="metric"><div className="label">OUT מתוכנן</div><div className="v">{z(ofp.sched.out)}<small>Z</small></div></div>
-          </div>
-          <ul className="checks">
-            {positioningNm ? (
-              <li className="warn">המוצא <bdi>{ofp.origin.icao}</bdi> אינו מיקום הצוות (<bdi>{base.crew.icao}</bdi>): תחויב הקפצת צוות, {nf(positioningNm)} NM</li>
-            ) : <li>המוצא <bdi>{ofp.origin.icao}</bdi> הוא מיקום הצוות, אין הקפצת צוות</li>}
-            {w.mtow_kg && ofp.aircraft.seats
-              ? <li>המטוס <bdi>{ofp.aircraft.type}</bdi>: משקלים ומושבים התקבלו מה-OFP</li>
-              : <li className="warn">חסרים משקלים או מושבים ב-OFP: ההוצאות האוטומטיות יחושבו חלקית</li>}
-            <li className="wait">מחכה לחיבור ל-VATSIM</li>
-          </ul>
-          <div className="actions">
-            <Link className="btn btn-sm" href="/?manual=1">טיסה ידנית (בלי VATSIM)</Link>
-          </div>
         </section>
+        <div><Link className="btn vx-btn" href="/?manual=1" data-tip={`רק אם לא תתחבר ל-VATSIM בכלל\nבסוף תזין ארבעה זמנים`}><Icon name="edit" />טיסה ידנית</Link></div>
       </div>
-      <aside className="stack">
-        <section className="panel">
-          <div className="panel-head"><span className="label">מה יקרה עכשיו</span></div>
-          <div className="pb small" style={{ lineHeight: 1.7 }}>
-            ברגע שתתחבר, המערכת מזהה אותך לפי ה-CID, אות הקריאה, המוצא והיעד, ומתחילה לעקוב.<br />
-            אין צורך ללחוץ על שום דבר.<br /><br />
-            <b style={{ color: 'var(--ink)' }}>טיסה ידנית</b> נועדה רק למקרה שלא תתחבר ל-VATSIM בכלל. בסוף תזין 4 זמנים.
-          </div>
-        </section>
-        <MonthAside base={base} />
-      </aside>
+      <aside className="stack"><MonthAside base={base} /><MilestoneAside base={base} /></aside>
     </div>
   );
 }

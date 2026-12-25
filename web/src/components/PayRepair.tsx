@@ -15,7 +15,7 @@ export function PayRepairButton({ id, cents, long = false }: { id: number; cents
     <>
       <button type="button" className="btn btn-sm btn-primary" disabled={pending}
         onClick={() => start(async () => { const r = await payRepairAction(id); if (r.ok) router.refresh(); else setErr(r.errors.join(' · ')); })}>
-        {pending ? 'משלם…' : long ? <>שלם <bdi>{amount}</bdi> ושחרר את המטוס</> : <>שלם <bdi>{amount}</bdi></>}
+        {pending ? 'משלם…' : long ? <>שלם <bdi>{amount}</bdi> ושחרר</> : <>שלם <bdi>{amount}</bdi></>}
       </button>
       {err && <span className="err" role="alert">{err}</span>}
     </>

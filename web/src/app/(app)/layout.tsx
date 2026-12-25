@@ -1,5 +1,6 @@
 import { verifySession } from '@/lib/dal';
 import { TopBar } from '@/components/TopBar';
+import { Tips } from '@/components/Tips';
 import { TrackerProvider } from '@/components/TrackerProvider';
 import { hasDb } from '@/lib/db';
 import { openRepairsCount } from '@/lib/fleet';
@@ -13,6 +14,7 @@ export default async function AppLayout({ children }: LayoutProps<'/'>) {
     <TrackerProvider>
       <TopBar openRepairs={openRepairs} />
       <main className="page">{children}</main>
+      <Tips />
     </TrackerProvider>
   );
 }

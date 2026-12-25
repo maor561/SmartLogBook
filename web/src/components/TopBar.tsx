@@ -31,7 +31,7 @@ export function TopBar({ openRepairs = 0 }: { openRepairs?: number }) {
         ))}
       </nav>
       <div className="topbar-end">
-        <div className="conn" role="status"><span className={`dot ${conn.cls}`} /><span className="conn-text">{conn.text}</span></div>
+        <div className={`conn ${conn.cls}`} role="status" tabIndex={0} data-tip={conn.text}><span className={`dot ${conn.cls}`} /><Icon name="signal" /><span className="sr">{conn.text}</span></div>
         <Link href="/settings" className="icon-btn" aria-label="הגדרות" aria-current={isActive('/settings') ? 'page' : undefined}>⚙</Link>
       </div>
     </header>

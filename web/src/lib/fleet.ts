@@ -3,7 +3,7 @@ import { db } from './db';
 import type { RateParams } from './rates/params';
 import { nextChecks, type NextCheck } from './maintenance';
 import {
-  AIRFRAME_HOURS_SQL, FLEET_SQL, HISTORY_SQL, OPEN_REPAIR_SQL, OPEN_REPAIRS_COUNT_SQL, PAY_REPAIR_SQL, SETTLE_OVERDUE_SQL,
+  AIRFRAME_HOURS_SQL, FLEET_FLIGHTS_SQL, FLEET_SQL, HISTORY_SQL, OPEN_REPAIR_SQL, OPEN_REPAIRS_COUNT_SQL, PAY_REPAIR_SQL, SETTLE_OVERDUE_SQL,
 } from './maintenance-sql';
 
 // Fleet and repair requests (sketch s12, ADR-060), read from Neon.
@@ -66,15 +66,21 @@ export type FleetAircraft = {
   reg: string; type: string | null; mtowT: number; airHours: number; flights: number; hardLandings: number;
   spentCents: number;                       // checks and repairs already in the ledger
   open: Repair | null; checks: NextCheck[]; history: FleetEvent[];
+  landings: { id: number; origin: string; dest: string; fpm: number }[];      // oldest first, the last 30
+  at: string | null;                                                          // where it landed last
+  fuel: { kg: number; cents: number; topKg: number } | null;                 // left in the tanks; topKg: the most it ever had
 };
+type FuelRow = { start_kg: number; bought_kg: number; remain_kg: number; remain_usd: number };
+export const LANDINGS_SHOWN = 30;
 
 export async function loadFleet(): Promise<FleetAircraft[]> {
   await settleOverdueRepairs();
   const [cur] = await db()`SELECT rs.params FROM settings s JOIN rate_sets rs ON rs.id = s.current_rate_set_id WHERE s.id = 1`;
   const params = cur.params as RateParams;
-  const [rows, hist] = await Promise.all([
+  const [rows, hist, flown] = await Promise.all([
     db().query(FLEET_SQL, [params.hardLanding.freeUpToFpm]) as Promise<Row[]>,
     db().query(HISTORY_SQL, []) as Promise<Row[]>,
+    db().query(FLEET_FLIGHTS_SQL, []) as Promise<Row[]>,
   ]);
   const events = hist.map((h) => ({
     reg: h.registration as string,
@@ -87,11 +93,16 @@ export async function loadFleet(): Promise<FleetAircraft[]> {
   return Promise.all(rows.map(async (r) => {
     const reg = r.registration as string, mtowT = Number(r.mtow_kg ?? 0) / 1000, airHours = Math.round(Number(r.air_hours) * 10) / 10;
     const history = events.filter((x) => x.reg === reg).map((x) => x.e);
+    const mine = flown.filter((x) => x.registration === reg), last = mine.at(-1), left = (last?.fuel_state as FuelRow | null | undefined) ?? null;
+    const topKg = Math.max(0, ...mine.map((x) => x.fuel_state as FuelRow | null).filter((x) => x != null).map((x) => Number(x.start_kg) + Number(x.bought_kg)));
     return {
       reg, type: r.aircraft_type as string | null, mtowT, airHours, flights: r.flights as number, hardLandings: r.hard_landings as number,
       spentCents: history.filter((e) => e.state !== 'open').reduce((s, e) => s + e.cents, 0),
       open: history.some((e) => e.state === 'open') ? await openRepair(reg) : null,
       checks: nextChecks(params, airHours, mtowT), history,
+      landings: mine.filter((x) => x.fpm != null).slice(-LANDINGS_SHOWN).map((x) => ({ id: x.id as number, origin: trim(x.origin_icao), dest: trim(x.dest_icao), fpm: x.fpm as number })),
+      at: last ? trim(last.dest_icao) : null,
+      fuel: left ? { kg: Number(left.remain_kg), cents: Math.round(Number(left.remain_usd) * 100), topKg } : null,
     };
   }));
 }

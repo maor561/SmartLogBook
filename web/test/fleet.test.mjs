@@ -249,3 +249,16 @@ test('the closing statement: flight, ledger lines and the repair request in one 
   assert.equal((await db.query('SELECT count(*)::int AS n FROM repairs')).rows[0].n, 1);
   assert.equal((await db.query(`SELECT count(*)::int AS n FROM ledger_lines WHERE code = 'hard_landing'`)).rows[0].n, 0);
 });
+
+test('fleet flights (sketch s17): every registration, oldest first, with where it landed and the fuel it left', async () => {
+  const { db } = await fresh();
+  const add = (reg, at, dest, fpm, fuel, actual = null, status = 'closed') => db.query(
+    `INSERT INTO flights (status, source, origin_icao, dest_planned_icao, dest_actual_icao, rate_set_id, registration, in_at, fpm, fuel_state)
+     VALUES ($1, 'tracked', 'LLBG', $2, $3, 1, $4, $5, $6, $7::jsonb)`, [status, dest, actual, reg, at, fpm, fuel ? JSON.stringify(fuel) : null]);
+  const before = (await db.query(SQL.FLEET_FLIGHTS_SQL)).rows.length;
+  await add('N9', '2030-01-02T00:00:00Z', 'LYBE', -329, { remain_kg: 3400 });
+  await add('N9', '2030-01-01T00:00:00Z', 'LGAV', -120, null, 'LGTS');
+  await add(null, '2030-01-03T00:00:00Z', 'LGAV', -120, null);
+  const rows = (await db.query(SQL.FLEET_FLIGHTS_SQL)).rows.slice(before);
+  assert.deepEqual(rows.map((r) => [r.registration, r.dest_icao, r.fpm, r.fuel_state?.remain_kg ?? null]), [['N9', 'LGTS', -120, null], ['N9', 'LYBE', -329, 3400]]);
+});

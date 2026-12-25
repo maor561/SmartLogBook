@@ -8,6 +8,8 @@ import { hasTracker, trackerState } from './tracker';
 import { currentRating } from './analysis-data';
 import { loadLogbook, recomputeFareCurve, recomputeFareFuel } from './logbook';
 import { milestoneCrossings, nextMilestones } from './rating';
+import { scoreOf } from './flight-score';
+import type { LogFlight } from './logbook-filter';
 import type { OfpSummary } from './ofp';
 import type { Times } from './flight-input';
 import type { RateParams } from './rates/params';
@@ -33,6 +35,7 @@ export type Place = { icao: string; name: string | null };
 export type RecentFlight = {
   id: number; date: string; origin: string; dest: string; aircraft: string | null;
   blockMin: number | null; fpm: number | null; profitCents: number; source: string; diverted: boolean;
+  score?: number | null;
 };
 export type Base = {
   settings: Settings;
@@ -89,8 +92,7 @@ const LIVE = new Set(['armed', 'taxi_out', 'airborne', 'taxi_in']);
 const OFP_MAX_AGE_H = 12;
 
 // The milestone closest to completion across all categories (sketch s1a, idle state).
-async function closestMilestone(): Promise<Base['nextMilestone']> {
-  const { flights } = await loadLogbook();
+function closestMilestone(flights: LogFlight[]): Base['nextMilestone'] {
   if (!flights.length) return null;
   const { totals, best } = milestoneCrossings(flights);
   const open = nextMilestones(totals, best).filter((m) => m.next != null);
@@ -109,20 +111,10 @@ async function crewLocation(home: string): Promise<Place & { since: string | nul
   return { icao, name: ap?.city ?? ap?.name ?? null, since: last?.at ? new Date(last.at).toISOString() : null };
 }
 
-async function recentFlights(): Promise<RecentFlight[]> {
-  const rows = await db()`
-    SELECT f.id, coalesce(f.in_at, f.closed_at) AS at, f.origin_icao, coalesce(f.dest_actual_icao, f.dest_planned_icao) AS dest,
-           f.dest_actual_icao <> f.dest_planned_icao AS diverted, f.aircraft_type,
-           coalesce(f.block_min, f.legacy_planned_air_min) AS block_min, f.fpm, f.source,   -- same rule as the logbook
-           coalesce(sum(l.amount_cents), 0)::bigint AS profit
-    FROM flights f LEFT JOIN ledger_lines l ON l.flight_id = f.id
-    WHERE f.status IN ('closed', 'historical')
-    GROUP BY f.id ORDER BY coalesce(f.in_at, f.closed_at) DESC NULLS LAST, f.id DESC LIMIT 5`;
-  return rows.map((r) => ({
-    id: r.id, date: new Date(r.at).toISOString(), origin: r.origin_icao.trim(), dest: r.dest.trim(), aircraft: r.aircraft_type,
-    blockMin: r.block_min, fpm: r.fpm, profitCents: Number(r.profit), source: r.source, diverted: Boolean(r.diverted),
-  }));
-}
+const recentFlights = (flights: LogFlight[]): RecentFlight[] => flights.slice(0, 5).map((f) => ({
+  id: f.id, date: f.date, origin: f.origin, dest: f.dest, aircraft: f.aircraft, blockMin: f.blockMin, fpm: f.fpm,
+  profitCents: f.profitCents, source: f.source, diverted: f.dest !== f.plannedDest, score: scoreOf(f)?.total ?? null,
+}));
 
 async function monthSummary() {
   const now = new Date();
@@ -190,9 +182,8 @@ export async function getFlightView(opts: { manual?: boolean } = {}): Promise<Fl
   await recomputeFareFuel().catch(() => {});         // ADR-063, once
   await recomputeFareCurve().catch(() => {});        // ADR-064, once
   const settings = await getSettings();
-  const [crew, recent, month, nextMilestone] = await Promise.all([
-    crewLocation(settings.homeBaseIcao), recentFlights(), monthSummary(), closestMilestone().catch(() => null),
-  ]);
+  const [crew, { flights }, month] = await Promise.all([crewLocation(settings.homeBaseIcao), loadLogbook(), monthSummary()]);
+  const recent = recentFlights(flights), nextMilestone = closestMilestone(flights);
 
   let tracker: TrackerDoc | null = null, trackerError: string | null = null;
   if (hasTracker()) {

@@ -87,15 +87,17 @@ const repairFixture = (): Repair => ({
   id: 1, flightId: 6, registration: '4X-EKA', tier: 'amm', fpm: -655, cents: 474000, createdAt: new Date(serverNow() - 3 * 3600e3).toISOString(),
   dueAt: new Date(serverNow() + (3 * 24 + 21) * 3600e3).toISOString(), paidAt: null, paidHow: null, callsign: 'ELY352', origin: 'LGAV', dest: 'LLBG',
 });
+const LANDED = [-142, -210, -96, -388, -174, -160, -305, -131, -250, -188].map((fpm, i) => ({ id: i + 1, origin: i % 2 ? 'LGAV' : 'LLBG', dest: i % 2 ? 'LLBG' : 'LGAV', fpm }));
 const fleetFixture = (grounded: boolean): FleetAircraft[] => {
   const r = repairFixture(), at = new Date(serverNow() - 3 * 3600e3).toISOString();
   return [
     { reg: '4X-EKA', type: 'B738', mtowT: 79, airHours: 100.9, flights: 32, hardLandings: 1, spentCents: 1501000, open: grounded ? r : null, checks: nextChecks(DEFAULTS, 100.9, 79),
+      landings: [...LANDED, { id: 99, origin: 'LGAV', dest: 'LLBG', fpm: -655 }], at: 'LLBG', fuel: { kg: 3400, cents: 352430, topKg: 11874 },
       history: [
         { what: 'repair', kind: 'amm', fpm: -655, cents: 474000, at, state: grounded ? 'open' : 'manual', dueAt: r.dueAt, flightId: 6, callsign: 'ELY352', origin: 'LGAV', dest: 'LLBG' },
         { what: 'check', kind: 'light', fpm: null, cents: 1501000, at, state: 'closing', dueAt: null, flightId: 5, callsign: 'ELY351', origin: 'LLBG', dest: 'LGAV' },
       ] },
-    { reg: '4X-EKB', type: 'B738', mtowT: 79, airHours: 41.2, flights: 14, hardLandings: 0, spentCents: 0, open: null, checks: nextChecks(DEFAULTS, 41.2, 79), history: [] },
+    { reg: '4X-EKB', type: 'B738', mtowT: 79, airHours: 41.2, flights: 14, hardLandings: 0, spentCents: 0, open: null, checks: nextChecks(DEFAULTS, 41.2, 79), history: [], landings: LANDED.slice(0, 4), at: 'LGAV', fuel: null },
   ];
 };
 
@@ -144,7 +146,7 @@ export default async function DevPreview({ searchParams }: PageProps<'/dev-previ
       const sp = await searchParams, min = Number(sp.min ?? 50);
       const out = minutesFromNow(min);
       const type = `${sp.size ?? 'large'}_airport`;
-      return <TerminalScreen ofp={{ ...OFP, sched: { ...OFP.sched, out } }} tag={<span className="tag plan">תוכנית מוכנה</span>} airportType={type} />;
+      return <TerminalScreen ofp={{ ...OFP, sched: { ...OFP.sched, out } }} tag={{ icon: 'doc', tone: 'plan', text: 'תוכנית' }} airportType={type} />;
     }
     case 'cabin': {
       // ?m=40 → 40 minutes after PUSHBACK. 5 demo · 20 sign off · 26 drinks · 40 meals · 75 sales · 95 descent · 113 taxi in

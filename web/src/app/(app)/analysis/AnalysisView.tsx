@@ -5,18 +5,17 @@ import {
   type Kpis, type PeriodKind,
 } from '@/lib/analysis';
 import { companyRating, milestoneCrossings, MILESTONES, nextMilestones, rankFor, RANKS, type MilestoneCat, type Pillar } from '@/lib/rating';
-import { hm, nf, usd } from '@/lib/format';
+import { hm, kusd, nf, usd } from '@/lib/format';
 import { Icon, type IconName } from '@/components/Icon';
 import { AnalysisTables } from './AnalysisTables';
-import { LINES, pct } from './lines';
+import { lineOf, LINES, pct } from '@/components/lines';
 import { HistToggle, Shell } from './Shell';
 
 const PERIODS: [PeriodKind, string][] = [['m', 'חודש'], ['q', 'רבעון'], ['y', 'שנה'], ['all', 'הכל']];
-const LINE = Object.fromEntries(LINES.map(([code, name, , , icon, short]) => [code, { name, icon, short }]));
 const PILLAR_ICON: Record<Pillar['key'], IconName> = { safety: 'shield', punctuality: 'ontime', profit: 'coin', efficiency: 'seat', mood: 'smile' };
 const MS_ICON: Record<MilestoneCat, IconName> = { block_hours: 'clock', flights: 'plane', pax: 'pax', distance: 'dist', profit: 'coin', airports: 'pin', soft_streak: 'soft' };
 
-const k$ = (c: number) => { const v = c / 100, a = Math.abs(v); return a >= 1e6 ? `${v < 0 ? '−' : ''}$${(a / 1e6).toFixed(2)}M` : a >= 1000 ? `${v < 0 ? '−' : ''}$${(a / 1000).toFixed(a >= 99_950 ? 0 : 1)}K` : usd(c, false); };
+const k$ = kusd;
 const signed = (n: number) => `${n < 0 ? '−' : ''}${Math.abs(n)}`;
 const compact = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e4 ? `${Math.round(v / 1e3)}K` : nf(Math.floor(v)));
 
@@ -220,7 +219,7 @@ export function AnalysisView({ kind, anchor, hist, from, to, flights, pnl, achie
             {tiles.length > 0 && (
               <div className="tiles">
                 {tiles.map((t) => {
-                  const l = LINE[t.code] ?? { name: t.code, icon: 'coin' as const, short: t.code };
+                  const l = lineOf(t.code);
                   return <Tile key={t.code} icon={l.icon} name={l.short} cents={t.cents} share={t.share} diff={t.prevShare == null ? null : t.share - t.prevShare} values={t.perFlight} scale={scale}
                     tip={`${l.name} · ${usd(t.cents, false)}\n${pct(t.share, 1)} מההכנסות${t.prevShare != null && prev ? ` · ${prev.label}: ${pct(t.prevShare, 1)}` : ''}`} />;
                 })}

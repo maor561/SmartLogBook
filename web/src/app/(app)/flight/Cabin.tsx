@@ -8,7 +8,8 @@ import {
 } from '@/lib/cabin/sim';
 import { announcements } from '@/lib/cabin/pa';
 import { moodOf } from '@/lib/cabin/mood';
-import { Stars } from '@/components/FlightScore';
+import { Icon, type IconName } from '@/components/Icon';
+import { toneClass } from '@/components/Visual';
 import type { OfpSummary } from '@/lib/ofp';
 
 // The cabin in flight (sketch s14, ADR-061): below the flight dashboard from PUSHBACK until the last
@@ -66,6 +67,7 @@ export type CabinProps = {
 
 export function Cabin({ ofp, outAt, offAt, onAt, inAt, air, destName }: CabinProps) {
   const [now, setNow] = useState<number | null>(null);
+  const [log, setLog] = useState(false);              // the list of announcements, behind its button
   useEffect(() => {
     // On a timer, not on animation frames: those stop in a background tab, the clock should not.
     const tick = () => setNow(Date.now());
@@ -122,45 +124,22 @@ export function Cabin({ ofp, outAt, offAt, onAt, inAt, air, destName }: CabinPro
     groundMin: ground, servedShare: air?.tod_at ? servedShare(sim) : null,
     climbFpm: air?.max_climb_fpm ?? null, descentFpm: air?.tod_at ? air.max_descent_fpm : null,       // before the descent there is nothing to judge
   });
-  const bars: [string, number | null, string][] = [['שתייה', pr.drink, '#60a5fa'], ['ארוחות', pr.meal, '#fb923c'], ['מכירות', pr.sales, '#c084fc']];
+  const bars: [IconName, string, number | null][] = [['drink', 'שתייה', pr.drink], ['food', 'ארוחות', pr.meal], ['bag', 'מכירות', pr.sales]];
+  const none = low ? 'אין שירות מתחת ל-10,000 רגל' : 'טיסה קצרה: אין שירות';
 
   return (
     <section className="panel cb">
-      <div className="panel-head">
-        <span className="label">תא הנוסעים</span>
-        <span className="chip plan">{phaseLabel(sim, now)}</span>
-        <span className="small" style={{ marginInlineStart: 'auto' }}>{sim.pax.length} נוסעים · 4 דיילים</span>
+      <div className="cb-row">
+        <div className={s.belt ? 'belt' : undefined} tabIndex={0} data-tip={now >= a.in ? 'המטוס בגייט' : low ? 'הטיסה לא עלתה מעל 10,000 רגל' : 'שלט החגורות כבה מעל 10,000 רגל'}><Icon name="belt" /><span className="nm">חגורות</span><b>{s.belt ? 'דולק' : 'כבוי'}</b></div>
+        {bars.map(([icon, name, p]) => (
+          <div key={name} tabIndex={0} data-tip={p == null ? `${name} · ${none}` : `${name} · ${Math.round(p * 100)}%`} className={p == null ? 'off' : undefined}><Icon name={icon} /><span className="nm">{name}</span>{p == null ? <b>—</b> : <span className="trk"><i style={{ width: `${Math.round(p * 100)}%` }} /></span>}</div>
+        ))}
+        <div tabIndex={0} data-tip={s.belt ? 'סגורים כל עוד השלט דולק' : `${used} מתוך 3 תפוסים${waiting ? ` · ${waiting} ממתינים` : ' · אין תור'}`}><Icon name="lav" /><span className="nm">שירותים</span><b>{s.belt ? <Icon name="lock" /> : `${used}/3`}{!s.belt && waiting > 0 && <small> +{waiting}</small>}</b></div>
+        <div tabIndex={0} data-tip={['מצב רוח הנוסעים עד עכשיו', ground != null && `${ground} דק׳ על הקרקע`, air?.max_climb_fpm != null && `טיפוס ${air.max_climb_fpm.toLocaleString('en-US')}`, air?.tod_at && air.max_descent_fpm != null && `הנמכה ${air.max_descent_fpm.toLocaleString('en-US')}`].filter(Boolean).join('\n')}><Icon name="smile" /><span className="nm">מצב רוח</span><b className={mood ? toneClass(mood.total) : undefined}>{mood ? mood.total.toFixed(1) : '—'}</b></div>
       </div>
-
-      <div className="cb-status">
-        <div>
-          <div className="label">שלט החגורות</div>
-          <div className="v"><span className={`cb-belt${s.belt ? ' on' : ''}`} aria-hidden>🔒</span>{s.belt ? 'דולק' : 'כבוי'}</div>
-          <div className="small">{now >= a.in ? 'המטוס בגייט' : low ? 'הטיסה לא עלתה מעל 10,000 רגל' : 'כבה מעל 10,000 רגל'}</div>
-        </div>
-        <div>
-          <div className="label">שירות</div>
-          {sim.drink ? (
-            <div className="cb-bars">
-              {bars.filter(([, p]) => p != null).map(([name, p, c]) => (
-                <div key={name} className="ln"><span>{name}</span><div className="tr"><div style={{ width: `${Math.round(p! * 100)}%`, background: c }} /></div><span>{Math.round(p! * 100)}%</span></div>
-              ))}
-            </div>
-          ) : <div className="small">{low ? 'אין שירות מתחת ל-10,000 רגל' : 'טיסה קצרה: אין שירות'}</div>}
-        </div>
-        <div>
-          <div className="label">שירותים</div>
-          <div className="v">{s.belt ? 'סגורים' : `${used} מתוך 3 תפוסים`}</div>
-          <div className="small">{s.belt ? 'פתוחים רק כשהשלט כבוי' : waiting ? `${waiting} ממתינים בתור` : 'אין תור'}</div>
-        </div>
-        <div>
-          <div className="label">מצב רוח הנוסעים · עד עכשיו</div>
-          {mood ? <div className="v">{mood.total.toFixed(1)}<Stars v={mood.total} /></div> : <div className="v">—</div>}
-          <div className="small">
-            {[ground != null && `${ground} דק׳ על הקרקע`, air?.max_climb_fpm != null && `טיפוס ${air.max_climb_fpm.toLocaleString('en-US')}`, air?.tod_at && air.max_descent_fpm != null && `הנמכה ${air.max_descent_fpm.toLocaleString('en-US')}`]
-              .filter(Boolean).join(' · ') || 'יחושב במהלך הטיסה'}
-          </div>
-        </div>
+      <div className="cb-sub">
+        <span className="vx-pill plan">{phaseLabel(sim, now)}</span><span className="x muted" data-tip="נוסעים"><Icon name="pax" />{sim.pax.length}</span><span className="x muted" data-tip="דיילים"><Icon name="crew" />4</span>
+        <button type="button" className="ico-btn end" aria-expanded={log} aria-pressed={log} aria-label="כל הכריזות והמקרא" data-tip="כל הכריזות והמקרא" onClick={() => setLog(!log)}><Icon name="mic" /></button>
       </div>
 
       <div className="cb-scroll">
@@ -184,13 +163,14 @@ export function Cabin({ ofp, outAt, offAt, onAt, inAt, air, destName }: CabinPro
           </svg>
           {cur >= 0 && (
             <div className="cb-pa">
-              <div className="he"><b>כריזה · <bdi>{hhmm(list[cur].at)}Z</bdi></b>{list[cur].he}</div>
+              <div className="he"><b><bdi>{hhmm(list[cur].at)}Z</bdi></b>{list[cur].he}</div>
               <div className="en">{list[cur].en}</div>
             </div>
           )}
         </div>
       </div>
 
+      {log && <>
       <div className="cb-legend">
         <span><i className="cb-sit" />יושב</span><span><i className="cb-drink" />שותה</span><span><i className="cb-eat" />אוכל</span>
         <span><i className="cb-sleep" />ישן</span><span><i className="cb-walk" />הולך במעבר</span><span><i className="cb-queue" />בתור לשירותים</span>
@@ -199,7 +179,6 @@ export function Cabin({ ofp, outAt, offAt, onAt, inAt, air, destName }: CabinPro
       </div>
 
       <div className="cb-log-wrap">
-        <div className="label">הכריזות בטיסה</div>
         <div className="cb-log" style={{ gridTemplateRows: `repeat(${Math.ceil(list.length / 2)}, auto)` }}>
           {list.map((x, k) => (
             <div key={x.key} className={k === cur ? 'cur' : k > cur ? 'next' : undefined}>
@@ -208,6 +187,7 @@ export function Cabin({ ofp, outAt, offAt, onAt, inAt, air, destName }: CabinPro
           ))}
         </div>
       </div>
+      </>}
     </section>
   );
 }

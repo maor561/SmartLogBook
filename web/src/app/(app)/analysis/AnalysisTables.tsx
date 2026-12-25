@@ -1,7 +1,7 @@
 import type { LogFlight } from '@/lib/logbook-filter';
 import { aircraft, groundByAirport, network, ops, routes, units, type Range } from '@/lib/analysis';
 import { hm, usd } from '@/lib/format';
-import { LINES, pct } from './lines';
+import { LINES, pct } from '@/components/lines';
 
 // The exact figures behind the visual screen (ADR-065): shown by the table button, and always in print.
 export function AnalysisTables({ list, flights, range, pnl }: { list: LogFlight[]; flights: LogFlight[]; range: Range; pnl: Record<string, number> }) {

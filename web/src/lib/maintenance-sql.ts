@@ -72,3 +72,11 @@ export const INSERT_REPAIR_SQL = `
   INSERT INTO repairs (flight_id, registration, tier, fpm, amount_cents, calc, due_at)
   VALUES ($1, $2, $3, $4, $5, $6::jsonb, now() + make_interval(days => $7::int))
   ON CONFLICT (flight_id) DO NOTHING`;
+
+// Every closed flight of every registration, oldest first (sketch s17): its landings, where it is now, and the
+// fuel left in its tanks (the same row FUEL_CHAIN_SQL starts the next flight from, ADR-062).
+export const FLEET_FLIGHTS_SQL = `
+  SELECT f.id, f.registration, f.origin_icao, coalesce(f.dest_actual_icao, f.dest_planned_icao) AS dest_icao, f.fpm, f.fuel_state
+  FROM flights f
+  WHERE f.status = 'closed' AND f.registration IS NOT NULL
+  ORDER BY coalesce(f.in_at, f.closed_at), f.id`;
