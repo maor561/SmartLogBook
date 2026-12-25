@@ -90,3 +90,28 @@ test('landings and network', () => {
   assert.deepEqual(N.diversions, { n: 1, cents: 900_000 });
   assert.equal(N.newAirports, 1);                                        // LGTS
 });
+
+// ---------- the visual screen (sketch s16, ADR-065)
+import { costTiles, marginPerFlight, SPARK_FLIGHTS } from '../src/lib/analysis.ts';
+
+test('cost tiles: the period sum per line, its share of the revenue, the period before, and every flight', () => {
+  const L = (fuel, crew) => [{ code: 'tickets', cents: 900_000, source: 'auto' }, { code: 'cargo', cents: 100_000, source: 'auto' }, { code: 'fuel', cents: -fuel, source: 'manual' }, { code: 'crew', cents: -crew, source: 'auto' }];
+  const now = [F({ date: '2026-09-20T00:00:00Z', lines: L(500_000, 100_000), profitCents: 400_000 }), F({ date: '2026-09-10T00:00:00Z', lines: L(300_000, 100_000), profitCents: 600_000 })];
+  const hist = F({ source: 'historical', lines: [{ code: 'legacy_profit', cents: 5_000_000, source: 'legacy' }], profitCents: 5_000_000 });
+  const pnl = { tickets: 1_800_000, cargo: 200_000, fuel: -800_000, crew: -200_000, legacy_profit: 5_000_000 };
+  const tiles = costTiles(pnl, [...now, hist], [F({ lines: L(200_000, 50_000), profitCents: 750_000 }), hist]);
+  assert.deepEqual(tiles, [
+    { code: 'fuel', cents: 800_000, share: 0.4, prevShare: 0.2, perFlight: [0.3, 0.5] },        // oldest first
+    { code: 'crew', cents: 200_000, share: 0.1, prevShare: 0.05, perFlight: [0.1, 0.1] },
+  ]);
+  // the tiles and the profit add up to the revenue
+  assert.equal(tiles.reduce((s, t) => s + t.cents, 0) + 1_000_000, 2_000_000);
+  assert.deepEqual(marginPerFlight([...now, hist]), [0.6, 0.4]);
+});
+
+test('cost tiles: nothing to compare with, no revenue, and a long period', () => {
+  assert.equal(costTiles({ tickets: 100, fuel: -50 }, [F()], null)[0].prevShare, null);
+  assert.equal(costTiles({ tickets: 100, fuel: -50 }, [F()], [])[0].prevShare, null);
+  assert.deepEqual(costTiles({ legacy_profit: 900 }, [], null), []);                               // historical flights only
+  assert.equal(costTiles({ tickets: 100, fuel: -50 }, Array.from({ length: 80 }, () => F()), null)[0].perFlight.length, SPARK_FLIGHTS);
+});

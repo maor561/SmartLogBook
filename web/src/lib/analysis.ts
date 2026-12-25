@@ -222,3 +222,31 @@ export function network(list: LogFlight[], all: LogFlight[], r: Range) {
     historical: list.filter((f) => f.source === 'historical').length,
   };
 }
+
+// ---------- 2 · each cost against the revenue (sketch s16, ADR-065)
+
+export const SPARK_FLIGHTS = 30;
+export type CostTile = {
+  code: string; cents: number;                 // a positive amount
+  share: number;                               // of the period's revenue
+  prevShare: number | null;                    // the same in the period before; null when it had no revenue
+  perFlight: number[];                         // share of each flight's own revenue, oldest first, the last 30
+};
+
+// `pnl` is the period's SUM per ledger line (ADR-007); the trend and the previous period come from the
+// flights' own ledger lines. Costs only, the largest first. Historical flights have no detail and are left out.
+export function costTiles(pnl: Record<string, number>, list: LogFlight[], prevList: LogFlight[] | null): CostTile[] {
+  const rev = Object.entries(pnl).filter(([c, v]) => v > 0 && c !== 'legacy_profit').reduce((s, [, v]) => s + v, 0);
+  if (rev <= 0) return [];
+  const live = (l: LogFlight[]) => l.filter((f) => f.source !== 'historical' && revenueOf(f) > 0);
+  const chron = live(list).sort((a, b) => Date.parse(a.date) - Date.parse(b.date)).slice(-SPARK_FLIGHTS);
+  const prev = prevList ? live(prevList) : [], prevRev = sum(prev, revenueOf);
+  return Object.entries(pnl).filter(([c, v]) => v < 0 && c !== 'legacy_profit').map(([code, v]) => ({
+    code, cents: -v, share: -v / rev,
+    prevShare: prevRev > 0 ? -sum(prev, (f) => lineSum(f, code)) / prevRev : null,
+    perFlight: chron.map((f) => -lineSum(f, code) / revenueOf(f)),
+  })).sort((a, b) => b.cents - a.cents);
+}
+
+export const marginPerFlight = (list: LogFlight[]) => list.filter((f) => f.source !== 'historical' && revenueOf(f) > 0)
+  .sort((a, b) => Date.parse(a.date) - Date.parse(b.date)).slice(-SPARK_FLIGHTS).map((f) => f.profitCents / revenueOf(f));

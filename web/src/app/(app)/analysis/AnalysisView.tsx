@@ -1,39 +1,137 @@
 import Link from 'next/link';
 import type { LogFlight } from '@/lib/logbook-filter';
 import {
-  aircraft, FPM_LABELS, groundByAirport, inRange, kpis, landings, network, ops, previousRange, rangeOf, routes, scores, shift, trend, units,
+  costTiles, FPM_LABELS, groundByAirport, inRange, kpis, landings, marginPerFlight, network, ops, previousRange, rangeOf, routes, scores, shift, trend, units,
   type Kpis, type PeriodKind,
 } from '@/lib/analysis';
-import { companyRating, MILESTONES, milestoneCrossings, nextMilestones, rankFor } from '@/lib/rating';
-import { scoreTone } from '@/lib/flight-score';
+import { companyRating, milestoneCrossings, MILESTONES, nextMilestones, rankFor, RANKS, type MilestoneCat, type Pillar } from '@/lib/rating';
 import { hm, nf, usd } from '@/lib/format';
-import { PrintButton, HistToggle } from './Controls';
+import { Icon, type IconName } from '@/components/Icon';
+import { AnalysisTables } from './AnalysisTables';
+import { LINES, pct } from './lines';
+import { HistToggle, Shell } from './Shell';
 
 const PERIODS: [PeriodKind, string][] = [['m', 'חודש'], ['q', 'רבעון'], ['y', 'שנה'], ['all', 'הכל']];
-const LINES: [string, string, 'rev' | 'exp', string?][] = [
-  ['tickets', 'כרטיסים', 'rev'], ['cargo', 'מטען', 'rev'],
-  ['fuel', 'דלק', 'exp', 'GSX'], ['ground_handling', 'צוות קרקע', 'exp', 'GSX'], ['catering', 'קייטרינג', 'exp', 'GSX'],
-  ['crew', 'טייסים ודיילים', 'exp'], ['maintenance', 'תחזוקה', 'exp'], ['airport_fees', 'עמלות נחיתה ושדה', 'exp'],
-  ['nav_charges', 'דמי ניווט', 'exp'], ['lease', 'חכירת מטוס', 'exp'], ['hard_landing', 'תיקונים אחרי נחיתה קשה', 'exp'], ['maintenance_check', 'טיפולים תקופתיים', 'exp'],
-  ['positioning', 'הקפצות צוות', 'exp'], ['diversion', 'הסטות', 'exp'],
-];
-const pct = (x: number | null, d = 0) => (x == null ? '—' : `${(x * 100).toFixed(d)}%`);
-const k$ = (c: number) => { const v = c / 100, a = Math.abs(v); return a >= 1000 ? `${v < 0 ? '−' : ''}$${(a / 1000).toFixed(a >= 100000 ? 0 : 1)}K` : usd(c); };
+const LINE = Object.fromEntries(LINES.map(([code, name, , , icon, short]) => [code, { name, icon, short }]));
+const PILLAR_ICON: Record<Pillar['key'], IconName> = { safety: 'shield', punctuality: 'ontime', profit: 'coin', efficiency: 'seat', mood: 'smile' };
+const MS_ICON: Record<MilestoneCat, IconName> = { block_hours: 'clock', flights: 'plane', pax: 'pax', distance: 'dist', profit: 'coin', airports: 'pin', soft_streak: 'soft' };
 
-function Delta({ now, prev, kind, invert = false }: { now: number | null; prev: number | null; kind: 'n' | 'pp' | 'pct' | 'min'; invert?: boolean }) {
-  if (now == null || prev == null) return <div className="d small">—</div>;
-  const diff = now - prev;
-  if (Math.abs(diff) < 1e-9) return <div className="d small">ללא שינוי</div>;
-  const good = invert ? diff < 0 : diff > 0;
-  const txt = kind === 'pp' ? `${diff > 0 ? '+' : '−'}${Math.abs(diff * 100).toFixed(0)} נק׳`
-    : kind === 'pct' ? (prev ? `${diff > 0 ? '+' : '−'}${Math.abs((diff / Math.abs(prev)) * 100).toFixed(0)}%` : '—')
-    : kind === 'min' ? `${diff > 0 ? '+' : '−'}${hm(Math.abs(diff))}`
-    : `${diff > 0 ? '+' : '−'}${Math.abs(Math.round(diff))}`;
-  return <div className={`d ${good ? 'pos' : 'neg'}`}><bdi className="ltr">{txt}</bdi></div>;
+const k$ = (c: number) => { const v = c / 100, a = Math.abs(v); return a >= 1e6 ? `${v < 0 ? '−' : ''}$${(a / 1e6).toFixed(2)}M` : a >= 1000 ? `${v < 0 ? '−' : ''}$${(a / 1000).toFixed(a >= 99_950 ? 0 : 1)}K` : usd(c, false); };
+const signed = (n: number) => `${n < 0 ? '−' : ''}${Math.abs(n)}`;
+const compact = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e4 ? `${Math.round(v / 1e3)}K` : nf(Math.floor(v)));
+
+// ▲/▼ and the size of the change; green when the change is good for this figure.
+function Delta({ diff, text, goodUp = true }: { diff: number | null; text: string; goodUp?: boolean }) {
+  if (diff == null) return <span className="dl muted">—</span>;
+  if (Math.abs(diff) < 1e-9) return <span className="dl muted">=</span>;
+  return (
+    <span className={`dl ${(diff > 0) === goodUp ? 'pos' : 'neg'}`}>
+      <svg viewBox="0 0 10 10" role="img" aria-label={diff > 0 ? 'עלייה' : 'ירידה'}><path d={diff > 0 ? 'M5 1 9.5 9h-9z' : 'M5 9 .5 1h9z'} /></svg>{text}
+    </span>
+  );
 }
 
-function Stars({ s }: { s: number }) {
-  return <span className="stars" aria-label={`${s} מתוך 5`}>{[1, 2, 3, 4, 5].map((i) => <span key={i} className={i <= Math.round(s) ? '' : 'off'}>★</span>)}</span>;
+function Stat({ icon, name, value, delta, tip }: { icon: IconName; name: string; value: React.ReactNode; delta?: React.ReactNode; tip?: string }) {
+  return (
+    <div className="stat" tabIndex={0} data-tip={tip ?? name}>
+      <span className="t"><Icon name={icon} /><span className="nm">{name}</span></span>
+      <span className="v"><bdi className="ltr">{value}</bdi></span>
+      {delta}
+    </div>
+  );
+}
+
+function Card({ icon, name, end, children }: { icon: IconName; name: string; end?: React.ReactNode; children: React.ReactNode }) {
+  return <section className="panel an-card"><div className="card-h"><Icon name={icon} /><span className="nm">{name}</span>{end && <span className="end">{end}</span>}</div>{children}</section>;
+}
+
+// Oldest on the right, newest on the left, like every time axis on the site.
+function Spark({ values, tone }: { values: number[]; tone?: 'go' }) {
+  if (values.length < 2) return <svg className="spark" viewBox="0 0 160 34" aria-hidden="true" />;
+  const hi = Math.max(...values), lo = Math.min(0, ...values), n = values.length;
+  const x = (i: number) => 155 - (i * 150) / (n - 1), y = (v: number) => 4 + ((hi - v) / (hi - lo || 1)) * 26;
+  const pts = values.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+  return (
+    <svg className={`spark ${tone ?? ''}`} viewBox="0 0 160 34" preserveAspectRatio="none" aria-hidden="true">
+      <polygon points={`${pts} ${x(n - 1)},${y(lo)} ${x(0)},${y(lo)}`} /><polyline points={pts} vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
+function Tile({ icon, name, cents, share, diff, values, scale, tip, profit = false }: {
+  icon: IconName; name: string; cents: number; share: number; diff: number | null; values: number[]; scale: number; tip: string; profit?: boolean;
+}) {
+  return (
+    <div className={`tile${profit ? ' profit' : ''}`} tabIndex={0} data-tip={tip}>
+      <div className="r"><span className="ic"><Icon name={icon} /><span className="nm">{name}</span></span><Delta diff={diff} text={diff == null ? '' : Math.abs(diff * 100).toFixed(1)} goodUp={profit} /></div>
+      <div className="r"><span className="v"><bdi className="ltr">{k$(cents)}</bdi></span><span className="pc">{signed(Math.round(share * 100))}%</span></div>
+      <Spark values={values} tone={profit ? 'go' : undefined} />
+      <div className="an-meter"><div style={{ width: `${Math.min(100, Math.max(0, (share / scale) * 100))}%` }} /></div>
+    </div>
+  );
+}
+
+// Every landing as a dot over the runway; from 40 landings on, columns.
+const DOTS_MAX = 40;
+function Runway({ list, counts }: { list: LogFlight[]; counts: number[] }) {
+  const all = list.filter((f) => f.fpm != null).map((f) => ({ f, a: Math.min(450, Math.abs(f.fpm!)) })).sort((p, q) => p.a - q.a);
+  if (!all.length) return <div className="muted">—</div>;
+  if (all.length > DOTS_MAX) {
+    const top = Math.max(1, ...counts);
+    return (
+      <>
+        <div className="fpm-hist">{counts.map((c, i) => <div key={FPM_LABELS[i]} className={i >= 4 ? 'hard' : i < 2 ? 'soft' : ''} style={{ height: `${(c / top) * 100}%` }}><span>{c}</span></div>)}</div>
+        <div className="fpm-hist-l">{FPM_LABELS.map((l) => <span key={l}><bdi className="ltr">{l}</bdi></span>)}</div>
+      </>
+    );
+  }
+  const last: number[] = [];
+  const dots = all.map((d) => { let r = 0; while (last[r] !== undefined && last[r] > d.a - 21) r++; last[r] = d.a; return { ...d, r }; });
+  const rows = Math.max(5, last.length), base = rows * 19 + 18, x = (v: number) => 374 - (v / 450) * 348;
+  return (
+    <svg className="fig" viewBox={`0 0 400 ${base + 50}`} direction="ltr" role="img" aria-label="נחיתות לפי FPM">
+      <rect className="z-soft" x={x(200)} y={base + 13} width={x(0) - x(200)} height="7" rx="3" />
+      <rect className="z-mid" x={x(400)} y={base + 13} width={x(200) - x(400) - 2} height="7" rx="3" />
+      <rect className="z-hard" x={x(450)} y={base + 13} width={x(400) - x(450) - 2} height="7" rx="3" />
+      {dots.map(({ f, a, r }) => {
+        const v = Math.abs(f.fpm!);
+        return (
+          <g key={f.id} tabIndex={0} data-tip={`${f.origin} → ${f.dest}\n${signed(-v)} FPM`}>
+            <circle cx={x(a)} cy={base - r * 19} r="12" fill="transparent" /><circle className={v <= 200 ? 'd-soft' : v <= 400 ? 'd-mid' : 'd-hard'} cx={x(a)} cy={base - r * 19} r="7" />
+          </g>
+        );
+      })}
+      {[0, 200, 400].map((v) => <text key={v} className="ax" x={x(v)} y={base + 41} textAnchor="middle">{v}</text>)}
+    </svg>
+  );
+}
+
+// Profit per month (weeks inside a month): the column and its cap are dollars, the margin sits under the name.
+function Buckets({ buckets }: { buckets: ReturnType<typeof trend> }) {
+  const n = buckets.length, few = n <= 6, every = Math.ceil(n / 12), W = 360, base = 118;
+  const hi = Math.max(1, ...buckets.map((b) => b.netCents)), lo = Math.min(0, ...buckets.map((b) => b.netCents)), k = 86 / (hi - lo), step = (W - 20) / Math.max(1, n), zero = base + lo * k, bw = Math.min(24, step * 0.62);
+  return (
+    <svg className="fig" viewBox={`0 0 ${W} 160`} direction="ltr" role="img" aria-label="רווח לפי תקופה">
+      {buckets.map((b, i) => {
+        const x = W - 10 - (i + 0.5) * step, h = Math.max(b.flights ? 3 : 0, Math.abs(b.netCents) * k), up = b.netCents >= 0, m = b.revCents > 0 ? b.netCents / b.revCents : null;
+        return (
+          <g key={b.from} tabIndex={0} data-tip={`${b.label}\n${b.flights ? `${usd(b.netCents, false)}${m != null ? ` · שוליים ${pct(m)}` : ''} · ${b.flights} טיסות` : 'אין טיסות'}`}>
+            <rect x={x - step / 2} y="0" width={step} height="160" fill="transparent" />
+            {h > 0 && <rect className={up ? 'b-up' : 'b-dn'} x={x - bw / 2} y={up ? zero - h : zero} width={bw} height={h} rx={Math.min(4, bw / 3)} />}
+            {few && b.flights > 0 && <text className="cap" x={x} y={up ? zero - h - 8 : zero - 8} textAnchor="middle">{k$(b.netCents)}</text>}
+            {i % every === 0 && <text className="ax" x={x} y={few ? 137 : 142} textAnchor="middle" fontSize={few ? 13 : 9.5}>{b.label}</text>}
+            {few && m != null && <text className="ax" x={x} y="154" textAnchor="middle">{pct(m)}</text>}
+          </g>
+        );
+      })}
+      <line x1="10" x2={W - 10} y1={zero + 0.5} y2={zero + 0.5} stroke="var(--line)" />
+    </svg>
+  );
+}
+
+// The best four and the worst three; everything when there are seven or fewer.
+function ends<T>(rows: T[]): { row: T; gap: boolean }[] {
+  return rows.length <= 7 ? rows.map((row) => ({ row, gap: false })) : [...rows.slice(0, 4), ...rows.slice(-3)].map((row, i) => ({ row, gap: i === 4 }));
 }
 
 export type AnalysisData = {
@@ -41,296 +139,171 @@ export type AnalysisData = {
   flights: LogFlight[]; pnl: Record<string, number>; achieved: { cat: string; threshold: number; at: string; flightId: number | null }[];
 };
 
-// Pure render of the analysis screen (sketch s5). Data comes from page.tsx
-// (Neon) or from /dev-preview fixtures.
+// Pure render of the analysis screen (sketch s16 A, ADR-065): icons and trends; the exact tables sit behind
+// a button and are always printed. Data comes from page.tsx (Neon) or from /dev-preview fixtures.
 export function AnalysisView({ kind, anchor, hist, from, to, flights, pnl, achieved }: AnalysisData) {
-  const range = rangeOf(kind, anchor, from, to);
-  const prev = previousRange(range);
+  const range = rangeOf(kind, anchor, from, to), prev = previousRange(range);
   const pool = hist ? flights : flights.filter((f) => f.source !== 'historical');
-  const list = pool.filter((f) => inRange(f, range));
-  const prevList = prev ? pool.filter((f) => inRange(f, prev)) : null;
+  const list = pool.filter((f) => inRange(f, range)), prevList = prev ? pool.filter((f) => inRange(f, prev)) : null;
 
-  const K = kpis(list), P: Kpis | null = prevList ? kpis(prevList) : null;
-  const U = units(list), T = trend(list, range), G = groundByAirport(list), R = routes(list), O = ops(list), SC = scores(list);
-  const L = landings(list, flights), A = aircraft(list), N = network(list, flights, range);
-  const rating = companyRating(flights);
-  const { totals, best } = milestoneCrossings(flights);
-  const rank = rankFor(totals.block_hours);
-  const next = nextMilestones(totals, best);
-  const gotHere = achieved.filter((m) => (!range.from || Date.parse(m.at) >= range.from.getTime()) && (!range.to || Date.parse(m.at) < range.to.getTime()));
+  const K = kpis(list), P: Kpis | null = prevList?.length ? kpis(prevList) : null;
+  const U = units(list), O = ops(list), SC = scores(list), L = landings(list, flights), N = network(list, flights, range);
+  const G = groundByAirport(list), R = routes(list).filter((r) => r.perHourCents != null);
+  const rating = companyRating(flights), { totals, best } = milestoneCrossings(flights), rank = rankFor(totals.block_hours), next = nextMilestones(totals, best);
+  const got = achieved.filter((m) => (!range.from || Date.parse(m.at) >= range.from.getTime()) && (!range.to || Date.parse(m.at) < range.to.getTime()));
 
-  const revTotal = LINES.filter((l) => l[2] === 'rev').reduce((s, [c]) => s + (pnl[c] ?? 0), 0);
-  const netTotal = Object.values(pnl).reduce((s, v) => s + v, 0);
-  const legacy = pnl.legacy_profit ?? 0;
-  const q = (o: Record<string, string>) => {
-    const u = new URLSearchParams({ p: kind, d: anchor, ...(hist ? { hist: '1' } : {}), ...o });
-    return `/analysis?${u}`;
-  };
+  const rev = LINES.filter((l) => l[2] === 'rev').reduce((s, [c]) => s + (pnl[c] ?? 0), 0);
+  const legacy = pnl.legacy_profit ?? 0, net = Object.values(pnl).reduce((s, v) => s + v, 0), own = net - legacy, cost = rev - own;
+  const tiles = costTiles(pnl, list, prevList), scale = Math.max(0.01, tiles[0]?.share ?? 0, rev > 0 ? own / rev : 0);
+  const q = (o: Record<string, string>) => `/analysis?${new URLSearchParams({ p: kind, d: anchor, ...(hist ? { hist: '1' } : {}), ...o })}`;
   const prevAnchor = shift(range, -1), nextAnchor = shift(range, 1);
-  const vs = prev ? `מול ${prev.label}` : '';
 
-  // Trend chart geometry (RTL: oldest bucket on the right).
-  const W = 720, H = 220, Lp = 44, Rp = 16, Tp = 18, Bp = 30;
-  const maxV = Math.max(1, ...T.map((b) => Math.abs(b.netCents))) * 1.15, minV = Math.min(0, ...T.map((b) => b.netCents)) * 1.15;
-  const bw = (W - Lp - Rp) / Math.max(1, T.length);
-  const x = (i: number) => W - Rp - (i + 0.5) * bw, y = (v: number) => Tp + ((maxV - v) / (maxV - minV)) * (H - Tp - Bp);
-  const histMax = Math.max(1, ...L.counts);
+  const vs = (name: string) => (P && prev ? `${name} · מול ${prev.label}` : name);
+  const d = (now: number | null, before: number | null | undefined, text: (x: number) => string, goodUp = true) => {
+    const diff = now == null || before == null ? null : now - before;
+    return <Delta diff={diff} text={diff == null ? '' : text(Math.abs(diff))} goodUp={goodUp} />;
+  };
+  const points = (x: number) => (x * 100).toFixed(0);
+
+  // profits and losses share one scale, so the zero line sits where the largest loss needs it
+  const perHour = ends(R), topHour = Math.max(1, ...perHour.map(({ row }) => row.perHourCents!)), lowHour = Math.max(0, ...perHour.map(({ row }) => -row.perHourCents!));
+  const axis = (lowHour / (topHour + lowHour)) * 100;
+  const groundTop = G[0]?.groundAvgCents ?? 0, handled = G.reduce((s, g) => s + g.n, 0), groundAvg = handled ? G.reduce((s, g) => s + g.groundAvgCents * g.n, 0) / handled : 0;
+  const stripes = RANKS.findIndex(([, name]) => name === rank.name) + 1;
+
+  const toolbar = (
+    <>
+      <div className="seg" role="group" aria-label="תקופה">
+        {PERIODS.map(([p, label]) => <Link key={p} href={q({ p })} aria-pressed={kind === p} className="seg-a">{label}</Link>)}
+      </div>
+      <div className="an-nav">
+        {prevAnchor && <Link className="btn btn-sm" href={q({ d: prevAnchor })} aria-label="התקופה הקודמת">→</Link>}
+        <b>{range.label}</b>
+        {nextAnchor && <Link className="btn btn-sm" href={q({ d: nextAnchor })} aria-label="התקופה הבאה">←</Link>}
+      </div>
+      <HistToggle checked={hist} on={q({ hist: '1' })} off={`/analysis?${new URLSearchParams({ p: kind, d: anchor })}`} />
+    </>
+  );
 
   return (
-    <div className="an-shell">
-      <div className="toolbar an-toolbar">
-        <div className="seg" role="group" aria-label="תקופה">
-          {PERIODS.map(([p, label]) => <Link key={p} href={q({ p })} aria-pressed={kind === p} className="seg-a">{label}</Link>)}
-        </div>
-        {(prevAnchor || nextAnchor) && (
-          <div className="an-nav">
-            {prevAnchor && <Link className="btn btn-sm" href={q({ d: prevAnchor })} aria-label="התקופה הקודמת">→</Link>}
-            <b>{range.label}</b>
-            {nextAnchor && <Link className="btn btn-sm" href={q({ d: nextAnchor })} aria-label="התקופה הבאה">←</Link>}
-          </div>
-        )}
-        {kind === 'all' && <b>{range.label}</b>}
-        <HistToggle checked={hist} on={q({ hist: '1' })} off={`/analysis?${new URLSearchParams({ p: kind, d: anchor })}`} />
-        <div className="tb-end"><PrintButton /></div>
-      </div>
-
+    <Shell toolbar={toolbar} tables={list.length ? <AnalysisTables list={list} flights={flights} range={range} pnl={pnl} /> : null}>
       <div className="print-title">SmartLogBook · דוח {range.label}{hist ? ' · כולל טיסות היסטוריות' : ''}</div>
 
       {list.length === 0 ? (
-        <section className="panel"><div className="pb muted">אין טיסות בתקופה הזו{hist ? '' : ' (טיסות היסטוריות מוסתרות)'}.</div></section>
-      ) : null}
+        <section className="panel"><div className="an-empty"><Icon name="plane" /><span>אין טיסות בתקופה הזו{hist ? '' : ' (טיסות היסטוריות מוסתרות)'}</span></div></section>
+      ) : (
+        <>
+          <section className="panel stats">
+            <Stat icon="plane" name="טיסות" tip={vs('טיסות')} value={K.flights} delta={d(K.flights, P?.flights, String)} />
+            <Stat icon="clock" name="שעות" tip={vs('שעות בלוק')} value={hm(K.blockMin)} delta={d(K.blockMin, P?.blockMin, hm)} />
+            <Stat icon="coin" name="רווח" tip={vs('רווח נקי')} value={k$(K.netCents)} delta={d(K.netCents, P?.netCents, k$)} />
+            <Stat icon="pct" name="שוליים" tip={vs('שולי רווח')} value={pct(K.margin)} delta={d(K.margin, P?.margin, points)} />
+            <Stat icon="pax" name="נוסעים" tip={vs('נוסעים')} value={nf(K.pax)} delta={d(K.pax, P?.pax, nf)} />
+            <Stat icon="seat" name="תפוסה" tip={vs('תפוסה')} value={pct(K.lf)} delta={d(K.lf, P?.lf, points)} />
+            <Stat icon="ontime" name="בזמן" tip={vs('יציאות בזמן, עד 15 דק׳')} value={pct(K.otp)} delta={d(K.otp, P?.otp, points)} />
+            <Stat icon="land" name="FPM" tip={vs('FPM ממוצע')} value={K.avgFpm == null ? '—' : Math.round(K.avgFpm)} delta={d(K.avgFpm == null ? null : Math.round(K.avgFpm), P?.avgFpm == null ? null : Math.round(P.avgFpm), String, false)} />
+          </section>
 
-      <div className="an-grid">
-        {/* 1 · KPIs */}
-        <section className="panel w12">
-          <div className="panel-head"><span className="label">1 · מדדי מפתח</span><span className="small">{vs}</span></div>
-          <div className="kpis">
-            <div className="kpi"><div className="label">טיסות</div><div className="v">{K.flights}</div><Delta now={K.flights} prev={P?.flights ?? null} kind="n" /></div>
-            <div className="kpi"><div className="label">שעות בלוק</div><div className="v">{hm(K.blockMin)}</div><Delta now={K.blockMin} prev={P?.blockMin ?? null} kind="min" /></div>
-            <div className="kpi"><div className="label">רווח נקי</div><div className={`v ${K.netCents < 0 ? 'neg' : ''}`}><bdi className="ltr">{k$(K.netCents)}</bdi></div><Delta now={K.netCents} prev={P?.netCents ?? null} kind="pct" /></div>
-            <div className="kpi"><div className="label">שולי רווח</div><div className="v">{pct(K.margin)}</div><Delta now={K.margin} prev={P?.margin ?? null} kind="pp" /></div>
-            <div className="kpi"><div className="label">נוסעים</div><div className="v">{nf(K.pax)}</div><Delta now={K.pax} prev={P?.pax ?? null} kind="pct" /></div>
-            <div className="kpi"><div className="label">תפוסה</div><div className="v">{pct(K.lf)}</div><Delta now={K.lf} prev={P?.lf ?? null} kind="pp" /></div>
-            <div className="kpi"><div className="label">בזמן (OTP)</div><div className="v">{pct(K.otp)}</div><Delta now={K.otp} prev={P?.otp ?? null} kind="pp" /></div>
-            <div className="kpi"><div className="label">FPM ממוצע</div><div className="v">{K.avgFpm == null ? '—' : Math.round(K.avgFpm)}</div><Delta now={K.avgFpm} prev={P?.avgFpm ?? null} kind="n" invert /></div>
-          </div>
-        </section>
-
-        {/* 2 · P&L — direct SUM over ledger_lines */}
-        <section className="panel w8">
-          <div className="panel-head"><span className="label">2 · רווח והפסד לפי סעיף</span><span className="small">סכום ישיר של ספר החשבונות</span></div>
-          <div style={{ overflowX: 'auto' }}>
-            <table className="tbl">
-              <thead><tr><th>סעיף</th><th className="n">סכום</th><th className="n">מההכנסות</th><th /></tr></thead>
-              <tbody>
-                <tr className="grp"><td colSpan={4}>הכנסות</td></tr>
-                {LINES.filter((l) => l[2] === 'rev').map(([c, n]) => <PnlRow key={c} name={n} cents={pnl[c] ?? 0} rev={revTotal} />)}
-                <tr className="grp"><td colSpan={4}>הוצאות</td></tr>
-                {LINES.filter((l) => l[2] === 'exp').map(([c, n, , tag]) => <PnlRow key={c} name={n} tag={tag} cents={pnl[c] ?? 0} rev={revTotal} />)}
-                {legacy !== 0 && <><tr className="grp"><td colSpan={4}>טיסות היסטוריות</td></tr><PnlRow name="רווח (מערכת ישנה)" cents={legacy} rev={0} /></>}
-                <tr className="tot"><td>רווח נקי</td><td className={`n ${netTotal < 0 ? 'neg' : 'pos'}`}>{usd(netTotal)}</td><td className="n">{revTotal ? pct((netTotal - legacy) / revTotal, 1) : '—'}</td><td /></tr>
-              </tbody>
-            </table>
-          </div>
-          <div className="units">
-            <div><div className="label">הכנסה למושב-מייל <span className="small">RASM</span></div><div className="v">{U.rasmCents == null ? '—' : `${U.rasmCents.toFixed(1)}¢`}</div></div>
-            <div><div className="label">עלות למושב-מייל <span className="small">CASM</span></div><div className="v">{U.casmCents == null ? '—' : `${U.casmCents.toFixed(1)}¢`}</div></div>
-            <div><div className="label">רווח לשעת בלוק</div><div className="v"><bdi className="ltr">{U.perBlockHourCents == null ? '—' : usd(Math.round(U.perBlockHourCents))}</bdi></div></div>
-            <div><div className="label">רווח לטיסה</div><div className="v"><bdi className="ltr">{U.perFlightCents == null ? '—' : usd(Math.round(U.perFlightCents))}</bdi></div></div>
-          </div>
-        </section>
-
-        {/* 10 · milestones */}
-        <section className="panel w4">
-          <div className="panel-head"><span className="label">10 · אבני דרך</span><span className="small">הבאה בכל קטגוריה</span></div>
-          <div className="ms">
-            {next.map((m) => (
-              <div key={m.cat} className="ms-row">
-                <span>{m.name}</span>
-                <div className="ms-bar"><div style={{ width: `${m.next ? Math.min(100, (m.current / m.next) * 100) : 100}%` }} /></div>
-                <span className="small ms-v"><bdi className="ltr">{m.next ? `${nf(Math.floor(m.current))} / ${nf(m.next)}${m.unit ? ` ${m.unit}` : ''}` : 'הכל הושג'}</bdi></span>
+          <section className="panel an-card">
+            <div className="an-sum">
+              {rev > 0 && (
+                <>
+                  <div className="c" tabIndex={0} data-tip={`כרטיסים ${usd(pnl.tickets ?? 0, false)}\nמטען ${usd(pnl.cargo ?? 0, false)}`}><Icon name="ticket" /><span className="big"><bdi className="ltr">{k$(rev)}</bdi></span><span className="nm">הכנסות</span></div>
+                  <span className="op">−</span>
+                  <div className="c" tabIndex={0} data-tip={`הוצאות ${usd(cost, false)}`}><Icon name="plane" /><span className="big"><bdi className="ltr">{k$(cost)}</bdi></span><span className="nm">הוצאות</span></div>
+                </>
+              )}
+              {legacy !== 0 && <>{rev > 0 && <span className="op">+</span>}<div className="c" tabIndex={0} data-tip={`רווח מהמערכת הישנה ${usd(legacy, false)}`}><Icon name="history" /><span className="big"><bdi className="ltr">{k$(legacy)}</bdi></span><span className="nm">היסטוריות</span></div></>}
+              <span className="op">=</span>
+              <div className={`c ${net < 0 ? 'neg' : 'pos'}`} tabIndex={0} data-tip={`רווח נקי ${usd(net, false)}`}><Icon name="coin" /><span className="big"><bdi className="ltr">{k$(net)}</bdi></span><span className="nm">רווח</span></div>
+            </div>
+            {tiles.length > 0 && (
+              <div className="tiles">
+                {tiles.map((t) => {
+                  const l = LINE[t.code] ?? { name: t.code, icon: 'coin' as const, short: t.code };
+                  return <Tile key={t.code} icon={l.icon} name={l.short} cents={t.cents} share={t.share} diff={t.prevShare == null ? null : t.share - t.prevShare} values={t.perFlight} scale={scale}
+                    tip={`${l.name} · ${usd(t.cents, false)}\n${pct(t.share, 1)} מההכנסות${t.prevShare != null && prev ? ` · ${prev.label}: ${pct(t.prevShare, 1)}` : ''}`} />;
+                })}
+                <Tile profit icon="coin" name="רווח" cents={own} share={own / rev} diff={K.margin == null || P?.margin == null ? null : K.margin - P.margin} values={marginPerFlight(list)} scale={scale} tip={`רווח · ${usd(own, false)}\nהקו: שולי הרווח בכל טיסה`} />
               </div>
-            ))}
-          </div>
-          <div className="ms-got">
-            <span className="small" style={{ width: '100%' }}>{gotHere.length ? 'הושגו בתקופה:' : 'לא הושגו אבני דרך בתקופה'}</span>
-            {gotHere.map((m) => {
-              const def = MILESTONES.find((x) => x.cat === m.cat);
-              return <span key={`${m.cat}-${m.threshold}`} className="badge">{nf(m.threshold)}{def?.unit ? ` ${def.unit}` : ''} {def?.name} · {m.at.slice(8, 10)}.{m.at.slice(5, 7)}</span>;
-            })}
-          </div>
-        </section>
+            )}
+          </section>
 
-        {/* 3 · trend */}
-        <section className="panel w8">
-          <div className="panel-head"><span className="label">3 · מגמה</span><span className="small">רווח {range.kind === 'm' ? 'שבועי' : 'חודשי'} ושולי רווח · הציר מתחיל מימין</span></div>
-          <div className="chart">
-            <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="מגמת רווח">
-              <line x1={Lp} x2={W - Rp} y1={y(0)} y2={y(0)} stroke="var(--line)" />
-              {[maxV / 1.15, maxV / 2.3].map((v) => (
-                <g key={v}><line x1={Lp} x2={W - Rp} y1={y(v)} y2={y(v)} stroke="var(--line-2)" /><text x={Lp - 4} y={y(v) + 4} textAnchor="end">{k$(v)}</text></g>
-              ))}
-              {T.map((b, i) => (
-                <g key={b.label + i}>
-                  <rect x={x(i) - bw * 0.3} y={Math.min(y(b.netCents), y(0))} width={bw * 0.6} height={Math.abs(y(0) - y(b.netCents))} fill={b.netCents < 0 ? 'var(--bad)' : 'var(--accent)'} opacity=".8" rx="2" />
-                  <text x={x(i)} y={H - 10} textAnchor="middle">{b.label}</text>
-                  {b.flights > 0 && b.revCents > 0 && <text x={x(i)} y={Math.min(y(b.netCents), y(0)) - 6} textAnchor="middle" className="ink">{Math.round((b.netCents / b.revCents) * 100)}%</text>}
-                </g>
-              ))}
-            </svg>
-          </div>
-        </section>
-
-        {/* 11 · rating & rank */}
-        <section className="panel w4">
-          <div className="panel-head"><span className="label">11 · דירוג החברה ודרגה</span><span className="small">{RATING_NOTE(rating)}</span></div>
-          {rating ? (
-            <div className="pillars">
-              {rating.pillars.map((p) => (
-                <div key={p.key} className="pillar" title={p.why}>
-                  <div className="label">{p.name}</div>
-                  <div><Stars s={p.score} /> <b>{p.score.toFixed(1)}</b></div>
-                  <div className="small">{p.why}</div>
-                </div>
-              ))}
-            </div>
-          ) : <div className="pb small">הדירוג בבנייה: צריך לפחות 5 טיסות שנסגרו במערכת החדשה. עד אז מחיר הכרטיס לא מושפע ממוניטין.</div>}
-          <div className="overall">
-            {rating && <><div><div className="label">ציון כולל</div><div className="big">{rating.overall.toFixed(1)}</div></div><div><Stars s={rating.overall} /><div className="small">מוניטין במחיר: <bdi className="ltr">{`${rating.overall >= 3 ? '+' : '−'}${Math.abs(((rating.overall - 3) / 2) * 5).toFixed(1)}%`}</bdi></div></div></>}
-            <div className="rank">
-              <div className="label">דרגה</div>
-              <div style={{ fontWeight: 700 }}>{rank.name}</div>
-              <div className="small">{rank.next ? `${nf(rank.next.at)} שעות ל${rank.next.name} · עוד ${hm(rank.next.left * 60)}` : 'הדרגה הגבוהה ביותר'}</div>
-            </div>
-          </div>
-        </section>
-
-        {/* 4 · ground costs */}
-        <section className="panel w12">
-          <div className="panel-head"><span className="label">4 · עלויות קרקע לפי שדה</span><span className="small">מהסכומים שאתה מזין מ-GSX: איפה יקר לנחות?</span></div>
-          {G.length ? (
-            <div style={{ overflowX: 'auto' }}>
-              <table className="tbl">
-                <thead><tr><th>שדה</th><th className="n">טיפולים</th><th className="n">צוות קרקע, ממוצע</th><th className="n">מול הממוצע</th><th className="n">קייטרינג לנוסע</th><th className="n">דלק ל-NM</th></tr></thead>
-                <tbody>
-                  {G.map((g) => (
-                    <tr key={g.icao}>
-                      <td><bdi>{g.icao}</bdi></td><td className="n">{g.n}</td><td className="n">{usd(Math.round(g.groundAvgCents), false)}</td>
-                      <td className={`n ${g.vsAvg > 0.1 ? 'neg' : g.vsAvg < -0.1 ? 'pos' : ''}`}>{`${g.vsAvg >= 0 ? '+' : '−'}${Math.abs(g.vsAvg * 100).toFixed(0)}%`}</td>
-                      <td className="n">{g.cateringPerPaxCents == null ? '—' : `$${(g.cateringPerPaxCents / 100).toFixed(2)}`}</td>
-                      <td className="n">{g.fuelPerNmCents == null ? '—' : `$${(g.fuelPerNmCents / 100).toFixed(2)}`}</td>
-                    </tr>
+          <div className="cards">
+            <Card icon="trend" name={range.kind === 'm' ? 'שבועות' : 'חודשים'}><Buckets buckets={trend(list, range)} /></Card>
+            <Card icon="land" name="נחיתות" end={L.best && <span className="pos best" tabIndex={0} data-tip={`הנחיתה הרכה ביותר · רצף רכות: ${L.softStreak} · קשות: ${L.hard}`}><Icon name="star" /><bdi className="ltr">{signed(L.best.fpm)}</bdi></span>}><Runway list={list} counts={L.counts} /></Card>
+            <Card icon="star" name="דירוג" end={rating && <b className="score" tabIndex={0} data-tip={`ציון כולל, ${rating.flights} הטיסות האחרונות\nמוניטין במחיר: ${rating.overall >= 3 ? '+' : '−'}${Math.abs(((rating.overall - 3) / 2) * 5).toFixed(1)}%`}>{rating.overall.toFixed(1)}</b>}>
+              {rating ? (
+                <div className="irows">
+                  {rating.pillars.map((p) => (
+                    <div key={p.key} className="irow" tabIndex={0} data-tip={`${p.name} · ${p.why}`}>
+                      <Icon name={PILLAR_ICON[p.key]} /><span className="nm">{p.name}</span>
+                      <span className="pips">{[0, 1, 2, 3, 4].map((i) => <i key={i}><b style={{ width: `${Math.min(1, Math.max(0, p.score - i)) * 100}%` }} /></i>)}</span>
+                      <span className="n">{p.score.toFixed(1)}</span>
+                    </div>
                   ))}
-                </tbody>
-              </table>
-            </div>
-          ) : <div className="pb small">אין עדיין סכומי GSX בתקופה.</div>}
-        </section>
+                </div>
+              ) : <div className="muted">בבנייה: צריך 5 טיסות</div>}
+            </Card>
 
-        {/* 5 · routes */}
-        <section className="panel">
-          <div className="panel-head"><span className="label">5 · מסלולים</span><span className="small">לפי רווח לשעת בלוק</span></div>
-          <div style={{ overflowX: 'auto' }}>
-            <table className="tbl">
-              <thead><tr><th>מסלול</th><th className="n">טיסות</th><th className="n">תפוסה</th><th className="n">רווח/שעה</th><th className="n">שוליים</th></tr></thead>
-              <tbody>
-                {R.slice(0, 12).map((r) => (
-                  <tr key={`${r.o}${r.d}`}>
-                    <td><bdi>{r.o}</bdi> ← <bdi>{r.d}</bdi></td><td className="n">{r.n}</td><td className="n">{pct(r.lf)}</td>
-                    <td className={`n ${r.netCents < 0 ? 'neg' : 'pos'}`}>{r.perHourCents == null ? '—' : usd(Math.round(r.perHourCents))}</td><td className="n">{pct(r.margin)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        {/* 6 · ops */}
-        <section className="panel">
-          <div className="panel-head"><span className="label">6 · דיוק ותפעול</span><span className="small">מהזמנים האמיתיים ב-VATSIM</span></div>
-          <table className="tbl">
-            <thead><tr><th>מדד</th><th className="n">ערך</th></tr></thead>
-            <tbody>
-              <tr><td>יציאה בזמן (עד 15 דק׳ מה-PUSHBACK המתוכנן)</td><td className="n pos">{pct(O.otp)}</td></tr>
-              <tr><td>טיסות שלא חרגו במשך (עד 15 דק׳ מהבלוק המתוכנן)</td><td className="n pos">{pct(O.durOk)}</td></tr>
-              <tr><td>יציאות באיחור</td><td className="n">{O.late}</td></tr>
-              <tr><td>יציאות מוקדמות</td><td className="n">{O.early}</td></tr>
-              <tr><td>בלוק בפועל מול מתוכנן</td><td className="n">{O.blockVsPlanMin == null ? '—' : `${O.blockVsPlanMin >= 0 ? '+' : '−'}${Math.abs(Math.round(O.blockVsPlanMin))} דק׳`}</td></tr>
-              {O.taxiOut.map((t) => <tr key={t.icao}><td>זמן הסעה להמראה · <bdi>{t.icao}</bdi></td><td className="n">{Math.round(t.min)} דק׳</td></tr>)}
-            </tbody>
-          </table>
-        </section>
-
-        {/* 12 · flight score */}
-        <section className="panel">
-          <div className="panel-head"><span className="label">12 · ציון הטיסה</span><span className="small">שביעות רצון הנוסעים · יציאה, משך ונחיתה · הציר מתחיל מימין</span></div>
-          {SC.n === 0 ? <div className="pb small">אין עדיין טיסות עם ציון בתקופה הזו.</div> : (
-            <>
-              <div className="sc-bars">{SC.last.map((x) => <div key={x.id} className={scoreTone(x.total)} style={{ height: `${(x.total / 5) * 100}%` }} title={x.partial ? 'ציון חלקי' : undefined}><span>{x.total.toFixed(1)}</span></div>)}</div>
-              <div className="units">
-                <div><div className="label">ממוצע</div><div className="v">{SC.avg?.toFixed(1)} <span className="small">/ 5</span></div></div>
-                <div><div className="label">טיסות עם ציון</div><div className="v">{SC.n}</div></div>
+            <Card icon="nav" name="רווח לשעה">
+              <div className="irows">
+                {perHour.map(({ row: r, gap }) => {
+                  const v = r.perHourCents!, w = (Math.abs(v) / (topHour + lowHour)) * 100;
+                  return (
+                    <div key={`${r.o}${r.d}`} className={`irow leg${gap ? ' gap' : ''}`} tabIndex={0} data-tip={`${r.o} → ${r.d} · ${r.n} טיסות\nתפוסה ${pct(r.lf)} · שוליים ${pct(r.margin)}`}>
+                      <bdi className="ltr rt">{r.o} → {r.d}</bdi>
+                      <span className="dbar">{axis > 0 && <s style={{ insetInlineStart: `${axis}%` }} />}<i className={v < 0 ? 'neg-bg' : 'pos-bg'} style={{ width: `${w}%`, insetInlineStart: `${v < 0 ? axis - w : axis}%` }} /></span>
+                      <span className="n">{k$(v)}</span>
+                    </div>
+                  );
+                })}
               </div>
-            </>
-          )}
-        </section>
-
-        {/* 7 · landings */}
-        <section className="panel">
-          <div className="panel-head"><span className="label">7 · איכות נחיתות</span><span className="small">התפלגות FPM</span></div>
-          <div className="fpm-hist">{L.counts.map((c, i) => <div key={i} className={i >= 4 ? 'hard' : ''} style={{ height: `${(c / histMax) * 100}%` }}><span>{c}</span></div>)}</div>
-          <div className="fpm-hist-l">{FPM_LABELS.map((l) => <span key={l}>{l}</span>)}</div>
-          <div className="units">
-            <div><div className="label">הנחיתה הטובה</div><div className="v"><bdi className="ltr">{L.best?.fpm ?? '—'}</bdi></div></div>
-            <div><div className="label">נחיתות קשות</div><div className="v">{L.hard}</div></div>
-            <div><div className="label">עלות הקנסות</div><div className="v"><bdi className="ltr">{usd(L.penaltyCents, false)}</bdi></div></div>
-            <div><div className="label">רצף רכות (≤200)</div><div className="v">{L.softStreak}</div></div>
+            </Card>
+            <Card icon="ground" name="עלות קרקע" end={groundAvg > 0 && <span className="muted" tabIndex={0} data-tip="ממוצע לטיפול">⌀ <bdi className="ltr">{k$(groundAvg)}</bdi></span>}>
+              {G.length ? (
+                <div className="irows">
+                  {ends(G).map(({ row: g, gap }) => (
+                    <div key={g.icao} className={`irow port${gap ? ' gap' : ''}`} tabIndex={0} data-tip={`${g.icao} · ${usd(Math.round(g.groundAvgCents), false)}\n${g.vsAvg >= 0 ? '+' : '−'}${Math.abs(g.vsAvg * 100).toFixed(0)}% מהממוצע · ${g.n} טיפולים`}>
+                      <bdi className="ltr rt">{g.icao}</bdi>
+                      <span className="avg"><span className="trk"><i style={{ width: `${groundTop ? (g.groundAvgCents / groundTop) * 100 : 0}%` }} /></span><s style={{ insetInlineStart: `${groundTop ? (groundAvg / groundTop) * 100 : 0}%` }} /></span>
+                      <span className="n">{k$(g.groundAvgCents)}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : <div className="muted">—</div>}
+            </Card>
+            <Card icon="trophy" name="אבני דרך" end={(
+              <span className="an-rank" tabIndex={0} data-tip={rank.next ? `${rank.name}\nעוד ${hm(rank.next.left * 60)} שעות ל${rank.next.name}` : rank.name}>
+                <span className="nm">{rank.name}</span><span className="epa">{RANKS.map((r, i) => <i key={r[1]} className={RANKS.length - i <= stripes ? 'on' : ''} />)}</span>
+              </span>
+            )}>
+              <div className="irows">
+                {next.map((m) => {
+                  const hit = got.some((g) => g.cat === m.cat);
+                  return (
+                    <div key={m.cat} className="irow" tabIndex={0} data-tip={`${m.name} · ${nf(Math.floor(m.current))}${m.next ? ` מתוך ${nf(m.next)}` : ' · הכל הושג'}${got.filter((g) => g.cat === m.cat).map((g) => `\n✓ ${nf(g.threshold)} · ${g.at.slice(8, 10)}.${g.at.slice(5, 7)}`).join('')}`}>
+                      <Icon name={MS_ICON[m.cat]} /><span className="nm">{MILESTONES.find((x) => x.cat === m.cat)?.name}{hit && <span className="pos"> ✓</span>}</span>
+                      <span className="trk"><i style={{ width: `${m.next ? Math.min(100, (m.current / m.next) * 100) : 100}%` }} /></span>
+                      <span className="n">{m.next ? compact(m.next) : '✓'}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </Card>
           </div>
-        </section>
 
-        {/* 8 · aircraft */}
-        <section className="panel">
-          <div className="panel-head"><span className="label">8 · מטוסים</span><span className="small">לפי רישום</span></div>
-          <table className="tbl">
-            <thead><tr><th>רישום</th><th className="n">טיסות</th><th className="n">שעות</th><th className="n">מחזורים</th><th className="n">רווח/שעה</th></tr></thead>
-            <tbody>
-              {A.map((a) => (
-                <tr key={a.reg}><td><bdi>{a.reg}</bdi> <span className="small">{a.type}</span></td><td className="n">{a.n}</td><td className="n">{hm(a.min)}</td><td className="n">{a.n}</td>
-                  <td className={`n ${a.net < 0 ? 'neg' : 'pos'}`}>{a.perHourCents == null ? '—' : usd(Math.round(a.perHourCents))}</td></tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-
-        {/* 9 · network */}
-        <section className="panel w12">
-          <div className="panel-head"><span className="label">9 · רשת ואיכות נתונים</span><span className="small">הקפצות, הסטות, יעדים חדשים ומקור הטיסות</span></div>
-          <div className="units u6">
-            <div><div className="label">הקפצות צוות</div><div className="v">{N.positioning.n} · <bdi className="ltr">{usd(N.positioning.cents, false)}</bdi></div></div>
-            <div><div className="label">הסטות</div><div className="v">{N.diversions.n} · <bdi className="ltr">{usd(N.diversions.cents, false)}</bdi></div></div>
-            <div><div className="label">שדות שונים</div><div className="v">{N.airports}</div></div>
-            <div><div className="label">שדות חדשים בתקופה</div><div className="v">{N.newAirports ?? '—'}</div></div>
-            <div><div className="label">מקור: נעקבה</div><div className="v">{N.tracked}/{list.length}</div></div>
-            <div><div className="label">חלקית או ידנית</div><div className="v">{N.partialOrManual}</div></div>
-          </div>
-        </section>
-      </div>
-    </div>
-  );
-}
-
-function RATING_NOTE(r: ReturnType<typeof companyRating>) {
-  return r ? `${r.flights} הטיסות האחרונות` : 'בבנייה';
-}
-
-function PnlRow({ name, cents, rev, tag }: { name: string; cents: number; rev: number; tag?: string }) {
-  const p = rev ? Math.abs(cents) / rev : 0;
-  return (
-    <tr className={cents === 0 ? 'zero' : undefined}>
-      <td>{name}{tag && <span className="small"> ({tag})</span>}</td>
-      <td className={`n ${cents > 0 ? 'pos' : ''}`}>{usd(cents)}</td>
-      <td className="n small">{rev ? `${(p * 100).toFixed(1)}%` : ''}</td>
-      <td><span className="pctbar" style={{ width: `${Math.min(120, p * 240)}px` }} /></td>
-    </tr>
+          <section className="panel stats small-stats">
+            <Stat icon="smile" name="ציון טיסה" tip={`ציון טיסה ממוצע · ${SC.n} טיסות`} value={SC.avg == null ? '—' : SC.avg.toFixed(1)} delta={<Spark values={SC.last.map((x) => x.total)} />} />
+            <Stat icon="ontime" name="איחורים" tip={`יציאות באיחור של יותר מ-15 דק׳\nמוקדמות: ${O.early}`} value={O.late} />
+            <Stat icon="clock" name="מול תכנון" tip="בלוק בפועל מול המתוכנן, ממוצע בדקות" value={O.blockVsPlanMin == null ? '—' : `${O.blockVsPlanMin > 0 ? '+' : ''}${signed(Math.round(O.blockVsPlanMin))}′`} />
+            <Stat icon="pin" name="שדות חדשים" tip={`שדות חדשים בתקופה\nשדות שונים: ${N.airports}`} value={N.newAirports ?? '—'} />
+            <Stat icon="hop" name="הקפצות" tip={`הקפצות צוות · ${usd(N.positioning.cents, false)}\nהסטות: ${N.diversions.n}`} value={N.positioning.n} />
+            <Stat icon="seat" name="מושב־מייל" tip="הכנסה / עלות למושב־מייל (RASM / CASM)" value={U.rasmCents == null || U.casmCents == null ? '—' : `${U.rasmCents.toFixed(0)} / ${U.casmCents.toFixed(0)}¢`} />
+            <Stat icon="coin" name="לטיסה" tip="רווח ממוצע לטיסה" value={U.perFlightCents == null ? '—' : k$(U.perFlightCents)} />
+          </section>
+        </>
+      )}
+    </Shell>
   );
 }
